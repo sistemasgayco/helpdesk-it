@@ -1,0 +1,188 @@
+// Modelo de datos inicial de la plataforma helpdesk IT.
+// Multiempresa: casi todas las tablas cuelgan de Company (tenant).
+
+generator client {
+  provider = "prisma-client"
+  output   = "../src/generated/prisma"
+}
+
+datasource db {
+  provider = "postgresql"
+}
+
+enum Role {
+  USUARIO
+  TECNICO
+  ADMINISTRADOR
+}
+
+enum TicketStatus {
+  ABIERTO
+  EN_PROGRESO
+  EN_ESPERA
+  RESUELTO
+  CERRADO
+}
+
+enum TicketPriority {
+  BAJA
+  MEDIA
+  ALTA
+  CRITICA
+}
+
+enum AssetStatus {
+  EN_USO
+  EN_BODEGA
+  EN_REPARACION
+  DADO_DE_BAJA
+}
+
+enum PurchaseStatus {
+  BORRADOR
+  PENDIENTE
+  APROBADA
+  RECHAZADA
+  COMPRADA
+}
+
+model Company {
+  id        String   @id @default(cuid())
+  name      String
+  taxId     String?  @unique // NIT
+  active    Boolean  @default(true)
+  createdAt DateTime @default(now())
+
+  memberships      Membership[]
+  tickets          Ticket[]
+  categories       TicketCategory[]
+  assets           Asset[]
+  purchaseRequests PurchaseRequest[]
+}
+
+model User {
+  id           String   @id @default(cuid())
+  email        String   @unique
+  name         String
+  passwordHash String?
+  active       Boolean  @default(true)
+  createdAt    DateTime @default(now())
+
+  memberships       Membership[]
+  ticketsRequested  Ticket[]          @relation("TicketRequester")
+  ticketsAssigned   Ticket[]          @relation("TicketAssignee")
+  comments          TicketComment[]
+  assets            Asset[]
+  purchaseRequests  PurchaseRequest[] @relation("PurchaseRequester")
+  purchaseApprovals PurchaseApproval[]
+}
+
+// Un usuario puede pertenecer a varias empresas con un rol distinto en cada una.
+model Membership {
+  id        String  @id @default(cuid())
+  userId    String
+  companyId String
+  role      Role    @default(USUARIO)
+  user      User    @relation(fields: [userId], references: [id], onDelete: Cascade)
+  company   Company @relation(fields: [companyId], references: [id], onDelete: Cascade)
+
+  @@unique([userId, companyId])
+}
+
+model TicketCategory {
+  id        String   @id @default(cuid())
+  companyId String
+  name      String
+  company   Company  @relation(fields: [companyId], references: [id], onDelete: Cascade)
+  tickets   Ticket[]
+
+  @@unique([companyId, name])
+}
+
+model Ticket {
+  id          String         @id @default(cuid())
+  number      Int            // consecutivo por empresa
+  companyId   String
+  title       String
+  description String
+  status      TicketStatus   @default(ABIERTO)
+  priority    TicketPriority @default(MEDIA)
+  categoryId  String?
+  requesterId String
+  assigneeId  String?
+  assetId     String?
+  createdAt   DateTime       @default(now())
+  updatedAt   DateTime       @updatedAt
+  resolvedAt  DateTime?
+
+  company   Company         @relation(fields: [companyId], references: [id], onDelete: Cascade)
+  category  TicketCategory? @relation(fields: [categoryId], references: [id])
+  requester User            @relation("TicketRequester", fields: [requesterId], references: [id])
+  assignee  User?           @relation("TicketAssignee", fields: [assigneeId], references: [id])
+  asset     Asset?          @relation(fields: [assetId], references: [id])
+  comments  TicketComment[]
+
+  @@unique([companyId, number])
+  @@index([companyId, status])
+}
+
+model TicketComment {
+  id        String   @id @default(cuid())
+  ticketId  String
+  authorId  String
+  body      String
+  internal  Boolean  @default(false) // nota interna visible solo para técnicos
+  createdAt DateTime @default(now())
+  ticket    Ticket   @relation(fields: [ticketId], references: [id], onDelete: Cascade)
+  author    User     @relation(fields: [authorId], references: [id])
+}
+
+model Asset {
+  id           String      @id @default(cuid())
+  companyId    String
+  assetTag     String      // código de inventario / placa
+  type         String      // portátil, monitor, impresora, licencia...
+  brand        String?
+  model        String?
+  serialNumber String?
+  status       AssetStatus @default(EN_BODEGA)
+  assignedToId String?
+  purchaseDate DateTime?
+  cost         Decimal?    @db.Decimal(14, 2)
+  notes        String?
+  createdAt    DateTime    @default(now())
+
+  company    Company  @relation(fields: [companyId], references: [id], onDelete: Cascade)
+  assignedTo User?    @relation(fields: [assignedToId], references: [id])
+  tickets    Ticket[]
+
+  @@unique([companyId, assetTag])
+}
+
+model PurchaseRequest {
+  id            String         @id @default(cuid())
+  companyId     String
+  requesterId   String
+  title         String
+  justification String
+  items         Json           // [{ descripcion, cantidad, valorUnitario }]
+  total         Decimal        @db.Decimal(14, 2)
+  status        PurchaseStatus @default(BORRADOR)
+  createdAt     DateTime       @default(now())
+  updatedAt     DateTime       @updatedAt
+
+  company   Company            @relation(fields: [companyId], references: [id], onDelete: Cascade)
+  requester User               @relation("PurchaseRequester", fields: [requesterId], references: [id])
+  approvals PurchaseApproval[]
+}
+
+model PurchaseApproval {
+  id         String          @id @default(cuid())
+  requestId  String
+  approverId String
+  approved   Boolean
+  comment    String?
+  decidedAt  DateTime        @default(now())
+  request    PurchaseRequest @relation(fields: [requestId], references: [id], onDelete: Cascade)
+  approver   User            @relation(fields: [approverId], references: [id])
+}
