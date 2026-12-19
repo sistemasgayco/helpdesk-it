@@ -29,5 +29,9 @@
     "tailwindcss": "4.3.3",
     "typescript": "^5",
     "prisma": "7.10.1"
+  },
+  "allowScripts": {
+    "prisma@7.10.1": true,
+    "@prisma/engines@7.10.1": true
   }
 }

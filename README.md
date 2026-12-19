@@ -19,14 +19,20 @@ Plataforma de mesa de ayuda IT multiempresa: gestión de tickets, inventario tec
 | Autenticación y permisos por rol | Pendiente |
 | Interfaz de cada módulo | Pendiente |
 
-## Puesta en marcha local
+## Puesta en marcha en el servidor (Ubuntu, sin sudo)
+
+- Node.js LTS instalado para el usuario en `~/.local/lib/node` (añadido al `PATH` en `~/.bashrc`).
+- PostgreSQL 17 en Docker (`docker compose`), escuchando solo en `127.0.0.1:5433`
+  para no chocar con otro PostgreSQL que ya usa el 5432.
 
 ```bash
-cp .env.example .env
-docker compose up -d        # PostgreSQL local
+cp .env.example .env        # y ponga claves reales (POSTGRES_PASSWORD, DATABASE_URL, AUTH_SECRET)
+docker compose up -d        # PostgreSQL
 npm install
 npm run db:migrate          # crea las tablas
-npm run dev                 # http://localhost:3000
+npm run build && npm run start   # http://<ip-del-servidor>:3000
 ```
+
+Comprobación: `curl localhost:3000/api/health` debe responder `{"ok":true,"db":"ok",...}`.
 
 El modelo de datos está en `prisma/schema.prisma`.
