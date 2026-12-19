@@ -1,0 +1,19 @@
+[Unit]
+Description=Helpdesk IT (Next.js)
+After=network-online.target docker.service
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=soporte
+Group=soporte
+WorkingDirectory=/home/soporte/helpdesk-it
+Environment=NODE_ENV=production
+Environment=PORT=3000
+Environment=PATH=/home/soporte/.local/lib/node/bin:/usr/local/bin:/usr/bin:/bin
+ExecStart=/home/soporte/.local/lib/node/bin/node node_modules/next/dist/bin/next start -p 3000
+Restart=on-failure
+RestartSec=5
+
+[Install]
+WantedBy=multi-user.target
