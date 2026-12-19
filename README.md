@@ -6,7 +6,7 @@ Plataforma de mesa de ayuda IT multiempresa: gestión de tickets, inventario tec
 
 - Next.js (App Router, TypeScript, Tailwind CSS)
 - PostgreSQL + Prisma ORM
-- Autenticación con Auth.js (pendiente)
+- Autenticación propia: Argon2id, sesiones en base de datos y MFA TOTP obligatorio
 
 ## Módulos
 
@@ -16,7 +16,8 @@ Plataforma de mesa de ayuda IT multiempresa: gestión de tickets, inventario tec
 | Tickets (estados, prioridades, categorías, comentarios internos) | Modelo de datos listo |
 | Inventario tecnológico (activos asignados a usuarios) | Modelo de datos listo |
 | Solicitudes y aprobación de compras | Modelo de datos listo |
-| Autenticación y permisos por rol | Pendiente |
+| Inicio de sesión con MFA, empresas y permisos por rol | Listo |
+| Administración de empresas, usuarios y auditoría | Listo |
 | Interfaz de cada módulo | Pendiente |
 
 ## Puesta en marcha en el servidor (Ubuntu, sin sudo)
@@ -36,3 +37,40 @@ npm run build && npm run start   # http://<ip-del-servidor>:3000
 Comprobación: `curl localhost:3000/api/health` debe responder `{"ok":true,"db":"ok",...}`.
 
 El modelo de datos está en `prisma/schema.prisma`.
+
+## Primer administrador
+
+```bash
+npm run admin:create
+```
+
+Pide correo, nombre, contraseña (oculta) y, opcionalmente, la primera empresa.
+Ese usuario queda como **administrador de la plataforma** (puede crear empresas)
+y como administrador de la empresa creada. En su primer acceso configura la
+verificación en dos pasos.
+
+## Seguridad del inicio de sesión
+
+- Contraseñas con **Argon2id** (64 MiB, 3 pasadas) y política de mínimo 12 caracteres.
+- **MFA obligatorio** para todas las cuentas: TOTP (Google/Microsoft Authenticator, etc.)
+  y 10 códigos de recuperación de un solo uso. El secreto TOTP se guarda cifrado
+  (AES-256-GCM, `ENCRYPTION_KEY`) y un mismo código no se acepta dos veces.
+- Sesiones en PostgreSQL: en la cookie va un token aleatorio de 256 bits y en la base
+  solo su SHA-256. Cookie `HttpOnly` + `SameSite=Lax`; token nuevo tras el segundo factor.
+  Caducan a las 12 h o tras 2 h de inactividad. Cambiar la contraseña cierra las demás sesiones.
+- Bloqueo de 15 minutos tras 5 fallos de contraseña o de código por cuenta
+  (y por IP cuando hay un proxy de confianza, `TRUST_PROXY=true`).
+- Aislamiento por empresa: la empresa activa sale de la sesión y se comprueba la
+  membresía en cada petición (`src/lib/auth/dal.ts`). Un administrador de empresa
+  no puede restablecer credenciales de usuarios que también pertenecen a otra empresa.
+- Auditoría de accesos y cambios administrativos (`/admin/auditoria`).
+- Cabeceras CSP, `X-Frame-Options`, `nosniff`, etc. (`next.config.ts`).
+
+**Pendiente importante:** servir la app por **HTTPS** y luego poner
+`COOKIE_SECURE="true"`. Mientras sea HTTP, las contraseñas viajan sin cifrar por la red local.
+
+## Desplegar cambios
+
+```bash
+npm run build && sudo systemctl restart helpdesk-it
+```

@@ -4,6 +4,7 @@
 generator client {
   provider = "prisma-client"
   output   = "../src/generated/prisma"
+  importFileExtension = "ts"
 }
 
 datasource db {
@@ -67,6 +68,18 @@ model User {
   passwordHash String?
   active       Boolean  @default(true)
   createdAt    DateTime @default(now())
+
+  // Seguridad
+  isPlatformAdmin    Boolean   @default(false) // gestiona empresas; solo se otorga por consola
+  mustChangePassword Boolean   @default(false)
+  passwordChangedAt  DateTime?
+  lastLoginAt        DateTime?
+  mfaEnabled         Boolean   @default(false)
+  mfaSecretEnc       String? // secreto TOTP cifrado con AES-256-GCM
+  mfaLastUsedStep    Int? // evita reutilizar el mismo código TOTP
+
+  sessions      Session[]
+  recoveryCodes MfaRecoveryCode[]
 
   memberships       Membership[]
   ticketsRequested  Ticket[]          @relation("TicketRequester")
@@ -185,4 +198,77 @@ model PurchaseApproval {
   decidedAt  DateTime        @default(now())
   request    PurchaseRequest @relation(fields: [requestId], references: [id], onDelete: Cascade)
   approver   User            @relation(fields: [approverId], references: [id])
+}
+
+// ---------------------------------------------------------------------------
+// Autenticación y auditoría
+// ---------------------------------------------------------------------------
+
+enum SessionStage {
+  PENDING_MFA // contraseña correcta, falta el segundo factor
+  ACTIVE
+}
+
+// El id es el SHA-256 del token que va en la cookie: si se filtra la tabla,
+// los tokens no sirven.
+model Session {
+  id                  String       @id
+  userId              String
+  stage               SessionStage @default(PENDING_MFA)
+  activeCompanyId     String?
+  mfaPendingSecretEnc String? // secreto TOTP en proceso de enrolamiento
+  mfaFailures         Int          @default(0)
+  recoveryCodesEnc    String? // códigos recién generados, cifrados, hasta que el usuario confirme que los guardó
+  ip                  String?
+  userAgent           String?
+  createdAt           DateTime     @default(now())
+  lastSeenAt          DateTime     @default(now())
+  expiresAt           DateTime
+  user                User         @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId])
+  @@index([expiresAt])
+}
+
+model MfaRecoveryCode {
+  id        String    @id @default(cuid())
+  userId    String
+  codeHash  String
+  usedAt    DateTime?
+  createdAt DateTime  @default(now())
+  user      User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId])
+}
+
+enum AttemptKind {
+  PASSWORD
+  MFA
+}
+
+// Intentos de inicio de sesión, para limitar fuerza bruta por cuenta y por IP.
+model LoginAttempt {
+  id        String      @id @default(cuid())
+  kind      AttemptKind
+  key       String // correo (en minúsculas) o id de usuario
+  ip        String?
+  success   Boolean
+  createdAt DateTime    @default(now())
+
+  @@index([kind, key, createdAt])
+  @@index([ip, createdAt])
+}
+
+model AuditLog {
+  id        String   @id @default(cuid())
+  companyId String?
+  actorId   String?
+  action    String
+  targetId  String?
+  detail    Json?
+  ip        String?
+  createdAt DateTime @default(now())
+
+  @@index([companyId, createdAt])
+  @@index([actorId, createdAt])
 }
