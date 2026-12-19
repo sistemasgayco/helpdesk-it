@@ -16,12 +16,13 @@ export default async function AdminHome() {
   const cards = [
     { href: "/admin/empresas", title: "Empresas", text: "Crear, editar, activar o desactivar empresas.", stat: `${companies} activas` },
     { href: "/admin/usuarios", title: "Usuarios y roles", text: "Crear usuarios, asignar rol y empresas, restablecer acceso, desactivar cuentas.", stat: `${users} usuarios · ${staff} de TI` },
+    { href: "/admin/categorias", title: "Categorías de tickets", text: "Categorías por empresa para clasificar los tickets.", stat: "Por empresa" },
     { href: "/admin/auditoria", title: "Auditoría", text: "Inicios de sesión, bloqueos y cambios administrativos.", stat: pendingMfa ? `${pendingMfa} sin MFA configurado` : "Todos con MFA" },
   ];
   return (
     <div className="space-y-6">
       <h1 className="text-2xl font-bold">Administración</h1>
-      <div className="grid gap-4 md:grid-cols-3">
+      <div className="grid gap-4 md:grid-cols-2 xl:grid-cols-4">
         {cards.map((c) => (
           <Link key={c.href} href={c.href}>
             <Card className="h-full transition hover:border-blue-400">

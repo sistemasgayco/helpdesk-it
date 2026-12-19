@@ -1,0 +1,158 @@
+import Link from "next/link";
+import { db } from "@/lib/db";
+import { requireTicketViewer, visibleTicketsWhere } from "@/lib/tickets/access";
+import { OPEN_STATUSES, PRIORITIES, PRIORITY_LABEL, STATUSES, STATUS_LABEL, parsePriority, parseStatus } from "@/lib/tickets/labels";
+import { Button, Card, Field, Select } from "@/components/ui";
+import type { Prisma } from "@/generated/prisma/client";
+import { PriorityBadge, StatusBadge } from "./badges";
+
+export const metadata = { title: "Tickets · Helpdesk IT" };
+
+const PAGE_SIZE = 50;
+const fmt = new Intl.DateTimeFormat("es-CO", { dateStyle: "short", timeStyle: "short", timeZone: "America/Bogota" });
+
+function param(v: string | string[] | undefined, max = 60) {
+  return typeof v === "string" ? v.trim().slice(0, max) : "";
+}
+
+export default async function TicketsPage(props: PageProps<"/tickets">) {
+  const v = await requireTicketViewer();
+  const sp = await props.searchParams;
+  const estado = param(sp.estado) || "abiertos";
+  const prioridad = parsePriority(param(sp.prioridad));
+  const asignacion = v.staff ? param(sp.asignacion) : "";
+  const alcance = v.staff ? (param(sp.alcance) || (v.company ? "empresa" : "todas")) : "empresa";
+  const q = param(sp.q, 100);
+  const page = Math.max(1, Math.min(1000, Number(param(sp.pagina)) || 1));
+
+  const and: Prisma.TicketWhereInput[] = [visibleTicketsWhere(v.user)];
+  if (alcance === "empresa" && v.company) and.push({ companyId: v.company.id });
+  if (estado === "abiertos") and.push({ status: { in: OPEN_STATUSES } });
+  else if (parseStatus(estado)) and.push({ status: parseStatus(estado)! });
+  if (prioridad) and.push({ priority: prioridad });
+  if (asignacion === "mios") and.push({ assigneeId: v.user.id });
+  if (asignacion === "sin") and.push({ assigneeId: null });
+  if (q) {
+    const n = Number(q.replace(/^#/, ""));
+    and.push({ OR: [{ title: { contains: q, mode: "insensitive" } }, ...(Number.isInteger(n) && n > 0 ? [{ number: n }] : [])] });
+  }
+  const where: Prisma.TicketWhereInput = { AND: and };
+
+  const [total, tickets] = await Promise.all([
+    db.ticket.count({ where }),
+    db.ticket.findMany({
+      where,
+      orderBy: [{ priority: "desc" }, { updatedAt: "desc" }],
+      skip: (page - 1) * PAGE_SIZE,
+      take: PAGE_SIZE,
+      select: {
+        id: true, number: true, title: true, status: true, priority: true, updatedAt: true,
+        company: { select: { name: true } },
+        requester: { select: { name: true } },
+        assignee: { select: { name: true } },
+      },
+    }),
+  ]);
+  const showCompany = v.staff && alcance === "todas";
+  const qs = (p: number) => {
+    const u = new URLSearchParams();
+    for (const [k, val] of Object.entries({ estado, prioridad: prioridad ?? "", asignacion, alcance: v.staff ? alcance : "", q })) if (val) u.set(k, val);
+    u.set("pagina", String(p));
+    return `/tickets?${u}`;
+  };
+
+  return (
+    <div className="space-y-6">
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <div>
+          <h1 className="text-2xl font-bold">{v.staff ? "Tickets" : "Mis tickets"}</h1>
+          <p className="text-slate-600">
+            {v.staff ? (showCompany ? "Todas las empresas." : `Empresa: ${v.company?.name}.`) : `Sus solicitudes en ${v.company?.name}.`}
+          </p>
+        </div>
+        {v.company ? (
+          <Link href="/tickets/nuevo" className="rounded-lg bg-blue-700 px-4 py-2 text-sm font-medium text-white hover:bg-blue-800">Nuevo ticket</Link>
+        ) : (
+          <Link href="/empresa" className="text-sm text-blue-700 hover:underline">Elija una empresa para crear tickets</Link>
+        )}
+      </div>
+
+      <form method="get" className="flex flex-wrap items-end gap-3">
+        {v.staff && (
+          <div className="w-44">
+            <Select label="Empresa" name="alcance" defaultValue={alcance}>
+              <option value="todas">Todas</option>
+              {v.company && <option value="empresa">{v.company.name}</option>}
+            </Select>
+          </div>
+        )}
+        <div className="w-48">
+          <Select label="Estado" name="estado" defaultValue={estado}>
+            <option value="abiertos">Abiertos (sin resolver)</option>
+            <option value="todos">Todos</option>
+            {STATUSES.map((s) => <option key={s} value={s}>{STATUS_LABEL[s]}</option>)}
+          </Select>
+        </div>
+        <div className="w-36">
+          <Select label="Prioridad" name="prioridad" defaultValue={prioridad ?? ""}>
+            <option value="">Todas</option>
+            {PRIORITIES.map((p) => <option key={p} value={p}>{PRIORITY_LABEL[p]}</option>)}
+          </Select>
+        </div>
+        {v.staff && (
+          <div className="w-44">
+            <Select label="Asignación" name="asignacion" defaultValue={asignacion}>
+              <option value="">Todos</option>
+              <option value="mios">Asignados a mí</option>
+              <option value="sin">Sin asignar</option>
+            </Select>
+          </div>
+        )}
+        <div className="w-56"><Field label="Buscar" name="q" defaultValue={q} placeholder="Número o título" /></div>
+        <Button type="submit" variant="secondary">Filtrar</Button>
+      </form>
+
+      <Card className="overflow-x-auto p-0">
+        {tickets.length === 0 ? (
+          <p className="p-6 text-sm text-slate-600">No hay tickets con estos filtros.</p>
+        ) : (
+          <table className="w-full text-left text-sm">
+            <thead className="bg-slate-50 text-xs uppercase text-slate-500">
+              <tr>
+                <th className="px-4 py-3">#</th>
+                <th className="px-4 py-3">Título</th>
+                {showCompany && <th className="px-4 py-3">Empresa</th>}
+                {v.staff && <th className="px-4 py-3">Solicitante</th>}
+                <th className="px-4 py-3">Prioridad</th>
+                <th className="px-4 py-3">Estado</th>
+                <th className="px-4 py-3">Asignado</th>
+                <th className="px-4 py-3">Actualizado</th>
+              </tr>
+            </thead>
+            <tbody className="divide-y">
+              {tickets.map((t) => (
+                <tr key={t.id} className="hover:bg-slate-50">
+                  <td className="px-4 py-3 text-slate-500">{t.number}</td>
+                  <td className="px-4 py-3"><Link href={`/tickets/${t.id}`} className="font-medium text-blue-700 hover:underline">{t.title}</Link></td>
+                  {showCompany && <td className="px-4 py-3">{t.company.name}</td>}
+                  {v.staff && <td className="px-4 py-3">{t.requester.name}</td>}
+                  <td className="px-4 py-3"><PriorityBadge priority={t.priority} /></td>
+                  <td className="px-4 py-3"><StatusBadge status={t.status} /></td>
+                  <td className="px-4 py-3 text-slate-600">{t.assignee?.name ?? "—"}</td>
+                  <td className="whitespace-nowrap px-4 py-3 text-slate-500">{fmt.format(t.updatedAt)}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        )}
+      </Card>
+      {total > PAGE_SIZE && (
+        <div className="flex items-center gap-3 text-sm">
+          {page > 1 && <Link href={qs(page - 1)} className="text-blue-700 hover:underline">← Anterior</Link>}
+          <span className="text-slate-600">Página {page} de {Math.ceil(total / PAGE_SIZE)} · {total} tickets</span>
+          {page * PAGE_SIZE < total && <Link href={qs(page + 1)} className="text-blue-700 hover:underline">Siguiente →</Link>}
+        </div>
+      )}
+    </div>
+  );
+}

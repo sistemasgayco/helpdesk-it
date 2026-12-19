@@ -13,7 +13,7 @@ Plataforma de mesa de ayuda IT multiempresa: gestión de tickets, inventario tec
 | Módulo | Estado |
 | --- | --- |
 | Empresas y usuarios con rol por empresa | Modelo de datos listo |
-| Tickets (estados, prioridades, categorías, comentarios internos) | Modelo de datos listo |
+| Tickets: crear, seguir, asignar, estados, prioridades, categorías, notas internas, historial | Listo |
 | Inventario tecnológico (activos asignados a usuarios) | Modelo de datos listo |
 | Solicitudes y aprobación de compras | Modelo de datos listo |
 | Inicio de sesión con MFA, empresas y permisos por rol | Listo |

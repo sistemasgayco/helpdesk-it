@@ -1,0 +1,59 @@
+import "server-only";
+// Reglas de acceso a tickets. Toda lectura o cambio de un ticket pasa por aquí.
+//  - Personal de TI (TECNICO / ADMINISTRADOR): cualquier ticket de cualquier empresa activa.
+//  - USUARIO: solo los tickets que él creó, en empresas a las que pertenece.
+import { redirect } from "next/navigation";
+import { db } from "@/lib/db";
+import { getCompanyContext, isStaff, requireUser } from "@/lib/auth/dal";
+import type { Prisma } from "@/generated/prisma/client";
+
+export type Viewer = Awaited<ReturnType<typeof requireUser>>["user"];
+
+/** Usuario actual, con la empresa activa (obligatoria para USUARIO). */
+export async function requireTicketViewer() {
+  const s = await requireUser();
+  const ctx = await getCompanyContext();
+  if (!isStaff(s.user.role) && !ctx) redirect("/empresa");
+  return { session: s, user: s.user, staff: isStaff(s.user.role), company: ctx?.company ?? null };
+}
+
+/** Filtro base: qué tickets puede ver este usuario. */
+export function visibleTicketsWhere(user: Viewer): Prisma.TicketWhereInput {
+  if (isStaff(user.role)) return { company: { active: true } };
+  return { requesterId: user.id, company: { active: true, memberships: { some: { userId: user.id } } } };
+}
+
+/** Carga un ticket solo si el usuario puede verlo; si no, null (sin revelar si existe). */
+export async function findVisibleTicket(user: Viewer, ticketId: string) {
+  if (!/^[a-z0-9]{20,40}$/.test(ticketId)) return null;
+  return db.ticket.findFirst({
+    where: { id: ticketId, ...visibleTicketsWhere(user) },
+    include: {
+      company: { select: { id: true, name: true } },
+      category: { select: { id: true, name: true } },
+      requester: { select: { id: true, name: true, documentNumber: true, email: true } },
+      assignee: { select: { id: true, name: true } },
+    },
+  });
+}
+
+/** Personal de TI al que se puede asignar un ticket. */
+export function listStaff() {
+  return db.user.findMany({
+    where: { active: true, role: { in: ["TECNICO", "ADMINISTRADOR"] } },
+    select: { id: true, name: true },
+    orderBy: { name: "asc" },
+  });
+}
+
+/** Personas que pueden ser solicitantes en una empresa (usuarios de la empresa y personal de TI). */
+export function listRequesters(companyId: string) {
+  return db.user.findMany({
+    where: {
+      active: true,
+      OR: [{ role: { in: ["TECNICO", "ADMINISTRADOR"] } }, { memberships: { some: { companyId } } }],
+    },
+    select: { id: true, name: true, documentNumber: true },
+    orderBy: { name: "asc" },
+  });
+}

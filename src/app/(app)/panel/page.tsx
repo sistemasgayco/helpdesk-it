@@ -1,36 +1,58 @@
+import Link from "next/link";
+import { db } from "@/lib/db";
 import { requireCompany, ROLE_LABEL } from "@/lib/auth/dal";
+import { visibleTicketsWhere } from "@/lib/tickets/access";
+import { OPEN_STATUSES } from "@/lib/tickets/labels";
 import { Alert, Card } from "@/components/ui";
+import type { Prisma } from "@/generated/prisma/client";
 
 export const metadata = { title: "Panel · Helpdesk IT" };
-
-const MODULES = {
-  USUARIO: ["Crear y seguir mis tickets", "Ver los equipos asignados a mí", "Solicitar compras"],
-  TECNICO: ["Atender tickets asignados", "Gestionar el inventario tecnológico", "Revisar solicitudes de compra"],
-  ADMINISTRADOR: ["Gestionar empresas, usuarios y roles", "Aprobar compras", "Ver la auditoría de seguridad", "Configurar categorías de tickets"],
-} as const;
 
 export default async function PanelPage(props: PageProps<"/panel">) {
   const ctx = await requireCompany();
   const sp = await props.searchParams;
+  const staff = ctx.role !== "USUARIO";
+  const base = visibleTicketsWhere(ctx.user);
+  const open: Prisma.TicketWhereInput = { ...base, status: { in: OPEN_STATUSES } };
+  const count = (w: Prisma.TicketWhereInput) => db.ticket.count({ where: { AND: [w] } });
+
+  const stats = staff
+    ? [
+        { label: "Sin asignar (todas las empresas)", value: await count({ ...open, assigneeId: null }), href: "/tickets?alcance=todas&asignacion=sin" },
+        { label: "Asignados a mí", value: await count({ ...open, assigneeId: ctx.user.id }), href: "/tickets?alcance=todas&asignacion=mios" },
+        { label: "Críticos y altos abiertos", value: await count({ ...open, priority: { in: ["CRITICA", "ALTA"] } }), href: "/tickets?alcance=todas&prioridad=CRITICA" },
+        { label: `Abiertos en ${ctx.company.name}`, value: await count({ ...open, companyId: ctx.company.id }), href: "/tickets?alcance=empresa" },
+      ]
+    : [
+        { label: "Mis tickets abiertos", value: await count({ ...open, companyId: ctx.company.id }), href: "/tickets" },
+        { label: "Esperan mi respuesta", value: await count({ ...base, companyId: ctx.company.id, status: "EN_ESPERA" }), href: "/tickets?estado=EN_ESPERA" },
+        { label: "Resueltos por confirmar", value: await count({ ...base, companyId: ctx.company.id, status: "RESUELTO" }), href: "/tickets?estado=RESUELTO" },
+      ];
+
   return (
     <div className="space-y-6">
-      {sp["sin-permiso"] && <Alert>No tiene permiso para ver esa sección con su rol en {ctx.company.name}.</Alert>}
-      <div>
-        <h1 className="text-2xl font-bold">Hola, {ctx.user.name}</h1>
-        <p className="mt-1 text-slate-600">
-          Está trabajando en <strong>{ctx.company.name}</strong> con el rol <strong>{ROLE_LABEL[ctx.role]}</strong>.
-        </p>
-        {ctx.role !== "USUARIO" && (
-          <p className="mt-1 text-sm text-slate-500">Como personal de TI tiene acceso a todas las empresas; cambie de empresa con el botón de arriba.</p>
-        )}
+      {sp["sin-permiso"] && <Alert>No tiene permiso para ver esa sección con su rol.</Alert>}
+      <div className="flex flex-wrap items-end justify-between gap-3">
+        <div>
+          <h1 className="text-2xl font-bold">Hola, {ctx.user.name}</h1>
+          <p className="mt-1 text-slate-600">
+            Está trabajando en <strong>{ctx.company.name}</strong> con el rol <strong>{ROLE_LABEL[ctx.role]}</strong>.
+            {staff && " Como personal de TI tiene acceso a todas las empresas."}
+          </p>
+        </div>
+        <Link href="/tickets/nuevo" className="rounded-lg bg-blue-700 px-4 py-2 text-sm font-medium text-white hover:bg-blue-800">Nuevo ticket</Link>
       </div>
-      <Card>
-        <h2 className="font-semibold">Lo que podrá hacer aquí</h2>
-        <ul className="mt-3 list-disc space-y-1 pl-5 text-sm text-slate-700">
-          {MODULES[ctx.role].map((m) => <li key={m}>{m}</li>)}
-        </ul>
-        <p className="mt-4 text-xs text-slate-500">Los módulos de tickets, inventario y compras se agregan en las siguientes etapas.</p>
-      </Card>
+      <div className={`grid gap-4 sm:grid-cols-2 ${staff ? "lg:grid-cols-4" : "lg:grid-cols-3"}`}>
+        {stats.map((s) => (
+          <Link key={s.label} href={s.href}>
+            <Card className="h-full transition hover:border-blue-400">
+              <p className="text-3xl font-bold text-slate-900">{s.value}</p>
+              <p className="mt-1 text-sm text-slate-600">{s.label}</p>
+            </Card>
+          </Link>
+        ))}
+      </div>
+      <p className="text-xs text-slate-500">Inventario tecnológico y aprobación de compras se agregan en las siguientes etapas.</p>
     </div>
   );
 }

@@ -52,6 +52,7 @@ model Company {
   name      String
   taxId     String?  @unique // NIT
   active    Boolean  @default(true)
+  ticketSeq Int      @default(0) // último consecutivo de ticket usado
   createdAt DateTime @default(now())
 
   memberships      Membership[]
@@ -85,6 +86,7 @@ model User {
 
   sessions      Session[]
   recoveryCodes MfaRecoveryCode[]
+  ticketEvents  TicketEvent[]
 
   memberships       Membership[]
   ticketsRequested  Ticket[]          @relation("TicketRequester")
@@ -132,6 +134,7 @@ model Ticket {
   createdAt   DateTime       @default(now())
   updatedAt   DateTime       @updatedAt
   resolvedAt  DateTime?
+  closedAt    DateTime?
 
   company   Company         @relation(fields: [companyId], references: [id], onDelete: Cascade)
   category  TicketCategory? @relation(fields: [categoryId], references: [id])
@@ -139,9 +142,35 @@ model Ticket {
   assignee  User?           @relation("TicketAssignee", fields: [assigneeId], references: [id])
   asset     Asset?          @relation(fields: [assetId], references: [id])
   comments  TicketComment[]
+  events    TicketEvent[]
 
   @@unique([companyId, number])
   @@index([companyId, status])
+  @@index([requesterId, status])
+  @@index([assigneeId, status])
+}
+
+enum TicketEventType {
+  CREADO
+  ESTADO
+  PRIORIDAD
+  ASIGNACION
+  CATEGORIA
+}
+
+// Historial de cambios de un ticket (quién cambió qué y cuándo).
+model TicketEvent {
+  id        String          @id @default(cuid())
+  ticketId  String
+  actorId   String
+  type      TicketEventType
+  fromValue String?
+  toValue   String?
+  createdAt DateTime        @default(now())
+  ticket    Ticket          @relation(fields: [ticketId], references: [id], onDelete: Cascade)
+  actor     User            @relation(fields: [actorId], references: [id])
+
+  @@index([ticketId, createdAt])
 }
 
 model TicketComment {
@@ -153,6 +182,8 @@ model TicketComment {
   createdAt DateTime @default(now())
   ticket    Ticket   @relation(fields: [ticketId], references: [id], onDelete: Cascade)
   author    User     @relation(fields: [authorId], references: [id])
+
+  @@index([ticketId, createdAt])
 }
 
 model Asset {

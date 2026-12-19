@@ -10,6 +10,7 @@ export default async function AppLayout({ children }: LayoutProps<"/">) {
 
   const nav = [
     { href: "/panel", label: "Panel", show: !!ctx },
+    { href: "/tickets", label: s.user.role === "USUARIO" ? "Mis tickets" : "Tickets", show: !!ctx || s.user.role !== "USUARIO" },
     { href: "/admin", label: "Administración", show: isAdmin },
     { href: "/cuenta", label: "Mi cuenta", show: true },
   ].filter((n) => n.show);

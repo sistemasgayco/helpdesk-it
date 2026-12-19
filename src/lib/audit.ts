@@ -26,7 +26,9 @@ export type AuditAction =
   | "user.mfa_reset"
   | "user.deactivated"
   | "user.activated"
-  | "user.updated";
+  | "user.updated"
+  | "category.created"
+  | "category.deleted";
 
 export async function audit(entry: {
   action: AuditAction;

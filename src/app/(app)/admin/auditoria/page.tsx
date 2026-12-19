@@ -30,6 +30,8 @@ const LABELS: Record<string, string> = {
   "user.deactivated": "Desactivó cuenta",
   "user.activated": "Activó cuenta",
   "user.updated": "Editó datos del usuario",
+  "category.created": "Creó categoría de tickets",
+  "category.deleted": "Borró categoría de tickets",
   "admin.created_cli": "Administrador creado por consola",
   "admin.promoted_cli": "Administrador promovido por consola",
 };

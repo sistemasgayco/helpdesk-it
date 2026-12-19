@@ -213,3 +213,30 @@ export async function updateUserAction(_prev: FormState, fd: FormData): Promise<
   await audit({ action: "user.updated", actorId: admin.userId, targetId: userId, detail: { documentChanged: docChanged } });
   return done(docChanged ? `Datos guardados. Ahora inicia sesión con el documento ${documentNumber}.` : "Datos guardados.");
 }
+
+// --- Categorías de tickets (por empresa) -------------------------------------------
+
+export async function createCategoryAction(_prev: FormState, fd: FormData): Promise<FormState> {
+  const admin = await requireAdmin();
+  const [companyId] = await activeCompanyIds([str(fd, "companyId", 40)]);
+  const name = str(fd, "name", 80);
+  if (!companyId) return { error: "Elija una empresa activa." };
+  if (name.length < 2) return { error: "Escriba el nombre de la categoría." };
+  if (await db.ticketCategory.findUnique({ where: { companyId_name: { companyId, name } } })) return { error: "Esa categoría ya existe en la empresa." };
+  await db.ticketCategory.create({ data: { companyId, name } });
+  await audit({ action: "category.created", actorId: admin.userId, companyId, detail: { name } });
+  revalidatePath("/admin/categorias");
+  return { ok: `Categoría «${name}» creada.` };
+}
+
+export async function deleteCategoryAction(_prev: FormState, fd: FormData): Promise<FormState> {
+  const admin = await requireAdmin();
+  const categoryId = str(fd, "categoryId", 40);
+  const cat = await db.ticketCategory.findUnique({ where: { id: categoryId }, include: { _count: { select: { tickets: true } } } });
+  if (!cat) return { error: "Categoría no encontrada." };
+  if (cat._count.tickets > 0) return { error: `No se puede borrar: tiene ${cat._count.tickets} tickets.` };
+  await db.ticketCategory.delete({ where: { id: categoryId } });
+  await audit({ action: "category.deleted", actorId: admin.userId, companyId: cat.companyId, detail: { name: cat.name } });
+  revalidatePath("/admin/categorias");
+  return { ok: "Categoría borrada." };
+}
