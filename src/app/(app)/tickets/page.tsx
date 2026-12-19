@@ -21,12 +21,18 @@ export default async function TicketsPage(props: PageProps<"/tickets">) {
   const estado = param(sp.estado) || "abiertos";
   const prioridad = parsePriority(param(sp.prioridad));
   const asignacion = v.staff ? param(sp.asignacion) : "";
-  const alcance = v.staff ? (param(sp.alcance) || (v.company ? "empresa" : "todas")) : "empresa";
+  // TI ve todas las empresas juntas; puede filtrar por una.
+  const companies = v.staff ? await db.company.findMany({ where: { active: true }, select: { id: true, name: true }, orderBy: { name: "asc" } }) : [];
+  const empresa = v.staff && companies.some((c) => c.id === param(sp.empresa)) ? param(sp.empresa) : "";
   const q = param(sp.q, 100);
   const page = Math.max(1, Math.min(1000, Number(param(sp.pagina)) || 1));
 
   const and: Prisma.TicketWhereInput[] = [visibleTicketsWhere(v.user)];
-  if (alcance === "empresa" && v.company) and.push({ companyId: v.company.id });
+  if (v.staff) {
+    if (empresa) and.push({ companyId: empresa });
+  } else if (v.company) {
+    and.push({ companyId: v.company.id });
+  }
   if (estado === "abiertos") and.push({ status: { in: OPEN_STATUSES } });
   else if (parseStatus(estado)) and.push({ status: parseStatus(estado)! });
   if (prioridad) and.push({ priority: prioridad });
@@ -53,10 +59,10 @@ export default async function TicketsPage(props: PageProps<"/tickets">) {
       },
     }),
   ]);
-  const showCompany = v.staff && alcance === "todas";
+  const showCompany = v.staff && !empresa;
   const qs = (p: number) => {
     const u = new URLSearchParams();
-    for (const [k, val] of Object.entries({ estado, prioridad: prioridad ?? "", asignacion, alcance: v.staff ? alcance : "", q })) if (val) u.set(k, val);
+    for (const [k, val] of Object.entries({ estado, prioridad: prioridad ?? "", asignacion, empresa, q })) if (val) u.set(k, val);
     u.set("pagina", String(p));
     return `/tickets?${u}`;
   };
@@ -67,22 +73,18 @@ export default async function TicketsPage(props: PageProps<"/tickets">) {
         <div>
           <h1 className="text-2xl font-bold">{v.staff ? "Tickets" : "Mis tickets"}</h1>
           <p className="text-slate-600">
-            {v.staff ? (showCompany ? "Todas las empresas." : `Empresa: ${v.company?.name}.`) : `Sus solicitudes en ${v.company?.name}.`}
+            {v.staff ? (showCompany ? "Todas las empresas." : `Empresa: ${companies.find((c) => c.id === empresa)?.name}.`) : `Sus solicitudes en ${v.company?.name}.`}
           </p>
         </div>
-        {v.company ? (
-          <Link href="/tickets/nuevo" className="rounded-lg bg-blue-700 px-4 py-2 text-sm font-medium text-white hover:bg-blue-800">Nuevo ticket</Link>
-        ) : (
-          <Link href="/empresa" className="text-sm text-blue-700 hover:underline">Elija una empresa para crear tickets</Link>
-        )}
+        <Link href="/tickets/nuevo" className="rounded-lg bg-blue-700 px-4 py-2 text-sm font-medium text-white hover:bg-blue-800">Nuevo ticket</Link>
       </div>
 
       <form method="get" className="flex flex-wrap items-end gap-3">
         {v.staff && (
-          <div className="w-44">
-            <Select label="Empresa" name="alcance" defaultValue={alcance}>
-              <option value="todas">Todas</option>
-              {v.company && <option value="empresa">{v.company.name}</option>}
+          <div className="w-48">
+            <Select label="Empresa" name="empresa" defaultValue={empresa}>
+              <option value="">Todas</option>
+              {companies.map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}
             </Select>
           </div>
         )}

@@ -1,33 +1,64 @@
+import Link from "next/link";
 import { redirect } from "next/navigation";
 import { db } from "@/lib/db";
 import { listRequesters, requireTicketViewer } from "@/lib/tickets/access";
 import { createTicketAction } from "@/lib/tickets/actions";
 import { PRIORITIES, PRIORITY_LABEL } from "@/lib/tickets/labels";
 import { ActionForm, SubmitButton } from "@/components/action-form";
-import { Card, Field, Select } from "@/components/ui";
+import { Button, Card, Field, Select } from "@/components/ui";
 
 export const metadata = { title: "Nuevo ticket · Helpdesk IT" };
 
-export default async function NewTicketPage() {
+export default async function NewTicketPage(props: PageProps<"/tickets/nuevo">) {
   const v = await requireTicketViewer();
-  if (!v.company) redirect("/empresa");
+  const sp = await props.searchParams;
+
+  // TI elige la empresa del ticket; el usuario final usa su empresa activa.
+  const companies = v.staff ? await db.company.findMany({ where: { active: true }, select: { id: true, name: true }, orderBy: { name: "asc" } }) : [];
+  const chosen = typeof sp.empresa === "string" ? sp.empresa : "";
+  const company = v.staff ? (companies.find((c) => c.id === chosen) ?? null) : v.company;
+  if (!v.staff && !company) redirect("/empresa");
+
+  if (v.staff && !company) {
+    return (
+      <div className="mx-auto max-w-2xl space-y-6">
+        <h1 className="text-2xl font-bold">Nuevo ticket</h1>
+        <Card>
+          <form method="get" className="space-y-4">
+            <Select label="¿Para qué empresa es el ticket?" name="empresa" required defaultValue="">
+              <option value="" disabled>Elija la empresa</option>
+              {companies.map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}
+            </Select>
+            <Button type="submit">Continuar</Button>
+          </form>
+        </Card>
+      </div>
+    );
+  }
+
   const [categories, requesters] = await Promise.all([
-    db.ticketCategory.findMany({ where: { companyId: v.company.id }, orderBy: { name: "asc" } }),
-    v.staff ? listRequesters(v.company.id) : Promise.resolve([]),
+    db.ticketCategory.findMany({ where: { companyId: company!.id }, orderBy: { name: "asc" } }),
+    v.staff ? listRequesters(company!.id) : Promise.resolve([]),
   ]);
 
   return (
     <div className="mx-auto max-w-2xl space-y-6">
       <div>
         <h1 className="text-2xl font-bold">Nuevo ticket</h1>
-        <p className="text-slate-600">Empresa: {v.company.name}</p>
+        <p className="text-slate-600">
+          Empresa: {company!.name}
+          {v.staff && <> · <Link href="/tickets/nuevo" className="text-blue-700 hover:underline">cambiar</Link></>}
+        </p>
       </div>
       <Card>
         <ActionForm action={createTicketAction}>
           {v.staff && (
-            <Select label="Solicitante" name="requesterId" defaultValue={v.user.id}>
-              {requesters.map((r) => <option key={r.id} value={r.id}>{r.name} · {r.documentNumber}</option>)}
-            </Select>
+            <>
+              <input type="hidden" name="companyId" value={company!.id} />
+              <Select label="Solicitante" name="requesterId" defaultValue={v.user.id}>
+                {requesters.map((r) => <option key={r.id} value={r.id}>{r.name} · {r.documentNumber}</option>)}
+              </Select>
+            </>
           )}
           <Field label="Título" name="title" required minLength={5} maxLength={150} placeholder="Ej.: No enciende el computador de recepción" />
           <label className="block">

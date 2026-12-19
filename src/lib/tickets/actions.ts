@@ -27,8 +27,18 @@ function statusDates(status: TicketStatus) {
 
 export async function createTicketAction(_prev: FormState, fd: FormData): Promise<FormState> {
   const v = await requireTicketViewer();
-  if (!v.company) return { error: "Elija primero la empresa en la que va a crear el ticket." };
-  const companyId = v.company.id;
+  // Usuario final: siempre su empresa activa. TI: la empresa elegida en el formulario.
+  let companyId: string;
+  if (v.staff) {
+    const chosen = str(fd, "companyId", 40);
+    if (!(await db.company.findFirst({ where: { id: chosen, active: true }, select: { id: true } }))) {
+      return { error: "Elija una empresa activa." };
+    }
+    companyId = chosen;
+  } else {
+    if (!v.company) return { error: "Elija primero la empresa." };
+    companyId = v.company.id;
+  }
 
   const title = str(fd, "title", 150);
   const description = str(fd, "description", 10000);

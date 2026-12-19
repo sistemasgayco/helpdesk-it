@@ -1,6 +1,6 @@
 import Link from "next/link";
 import { db } from "@/lib/db";
-import { requireCompany, ROLE_LABEL } from "@/lib/auth/dal";
+import { isStaff, requireCompany, requireUser, ROLE_LABEL } from "@/lib/auth/dal";
 import { visibleTicketsWhere } from "@/lib/tickets/access";
 import { OPEN_STATUSES } from "@/lib/tickets/labels";
 import { Alert, Card } from "@/components/ui";
@@ -9,24 +9,27 @@ import type { Prisma } from "@/generated/prisma/client";
 export const metadata = { title: "Panel · Helpdesk IT" };
 
 export default async function PanelPage(props: PageProps<"/panel">) {
-  const ctx = await requireCompany();
+  const s = await requireUser();
+  const staff = isStaff(s.user.role);
+  // El personal de TI no necesita elegir empresa: trabaja con todas a la vez.
+  const ctx = staff ? null : await requireCompany();
+  const user = s.user;
   const sp = await props.searchParams;
-  const staff = ctx.role !== "USUARIO";
-  const base = visibleTicketsWhere(ctx.user);
+  const base = visibleTicketsWhere(user);
   const open: Prisma.TicketWhereInput = { ...base, status: { in: OPEN_STATUSES } };
   const count = (w: Prisma.TicketWhereInput) => db.ticket.count({ where: { AND: [w] } });
 
   const stats = staff
     ? [
-        { label: "Sin asignar (todas las empresas)", value: await count({ ...open, assigneeId: null }), href: "/tickets?alcance=todas&asignacion=sin" },
-        { label: "Asignados a mí", value: await count({ ...open, assigneeId: ctx.user.id }), href: "/tickets?alcance=todas&asignacion=mios" },
-        { label: "Críticos y altos abiertos", value: await count({ ...open, priority: { in: ["CRITICA", "ALTA"] } }), href: "/tickets?alcance=todas&prioridad=CRITICA" },
-        { label: `Abiertos en ${ctx.company.name}`, value: await count({ ...open, companyId: ctx.company.id }), href: "/tickets?alcance=empresa" },
+        { label: "Sin asignar", value: await count({ ...open, assigneeId: null }), href: "/tickets?asignacion=sin" },
+        { label: "Asignados a mí", value: await count({ ...open, assigneeId: user.id }), href: "/tickets?asignacion=mios" },
+        { label: "Críticos abiertos", value: await count({ ...open, priority: "CRITICA" }), href: "/tickets?prioridad=CRITICA" },
+        { label: "Abiertos en total", value: await count(open), href: "/tickets" },
       ]
     : [
-        { label: "Mis tickets abiertos", value: await count({ ...open, companyId: ctx.company.id }), href: "/tickets" },
-        { label: "Esperan mi respuesta", value: await count({ ...base, companyId: ctx.company.id, status: "EN_ESPERA" }), href: "/tickets?estado=EN_ESPERA" },
-        { label: "Resueltos por confirmar", value: await count({ ...base, companyId: ctx.company.id, status: "RESUELTO" }), href: "/tickets?estado=RESUELTO" },
+        { label: "Mis tickets abiertos", value: await count({ ...open, companyId: ctx!.company.id }), href: "/tickets" },
+        { label: "Esperan mi respuesta", value: await count({ ...base, companyId: ctx!.company.id, status: "EN_ESPERA" }), href: "/tickets?estado=EN_ESPERA" },
+        { label: "Resueltos por confirmar", value: await count({ ...base, companyId: ctx!.company.id, status: "RESUELTO" }), href: "/tickets?estado=RESUELTO" },
       ];
 
   return (
@@ -34,10 +37,13 @@ export default async function PanelPage(props: PageProps<"/panel">) {
       {sp["sin-permiso"] && <Alert>No tiene permiso para ver esa sección con su rol.</Alert>}
       <div className="flex flex-wrap items-end justify-between gap-3">
         <div>
-          <h1 className="text-2xl font-bold">Hola, {ctx.user.name}</h1>
+          <h1 className="text-2xl font-bold">Hola, {user.name}</h1>
           <p className="mt-1 text-slate-600">
-            Está trabajando en <strong>{ctx.company.name}</strong> con el rol <strong>{ROLE_LABEL[ctx.role]}</strong>.
-            {staff && " Como personal de TI tiene acceso a todas las empresas."}
+            {staff ? (
+              <>Rol <strong>{ROLE_LABEL[user.role]}</strong>: ve los tickets de todas las empresas.</>
+            ) : (
+              <>Está trabajando en <strong>{ctx!.company.name}</strong> con el rol <strong>{ROLE_LABEL[user.role]}</strong>.</>
+            )}
           </p>
         </div>
         <Link href="/tickets/nuevo" className="rounded-lg bg-blue-700 px-4 py-2 text-sm font-medium text-white hover:bg-blue-800">Nuevo ticket</Link>
