@@ -45,9 +45,16 @@ npm run admin:create
 ```
 
 Pide número de documento (será el usuario para entrar), nombre, correo de contacto, contraseña (oculta) y, opcionalmente, la primera empresa.
-Ese usuario queda como **administrador de la plataforma** (puede crear empresas)
-y como administrador de la empresa creada. En su primer acceso configura la
-verificación en dos pasos.
+Ese usuario queda como **administrador**. En su primer acceso configura la
+verificación en dos pasos. Desde ahí todo se gestiona en la web, en **Administración**.
+
+## Roles
+
+| Rol | Alcance |
+| --- | --- |
+| Administrador | Todas las empresas. Módulo de administración: empresas, usuarios, roles, auditoría. |
+| Técnico | Todas las empresas (elige en cuál trabajar). |
+| Usuario | Solo las empresas que le asigne un administrador. |
 
 ## Seguridad del inicio de sesión
 
@@ -60,9 +67,9 @@ verificación en dos pasos.
   Caducan a las 12 h o tras 2 h de inactividad. Cambiar la contraseña cierra las demás sesiones.
 - Bloqueo de 15 minutos tras 5 fallos de contraseña o de código por cuenta
   (y por IP cuando hay un proxy de confianza, `TRUST_PROXY=true`).
-- Aislamiento por empresa: la empresa activa sale de la sesión y se comprueba la
-  membresía en cada petición (`src/lib/auth/dal.ts`). Un administrador de empresa
-  no puede restablecer credenciales de usuarios que también pertenecen a otra empresa.
+- Aislamiento por empresa: la empresa activa sale de la sesión y en cada petición se
+  comprueba que el usuario pueda trabajar en ella (`src/lib/auth/dal.ts`). Cambiar el
+  rol de alguien cierra sus sesiones.
 - Auditoría de accesos y cambios administrativos (`/admin/auditoria`).
 - Cabeceras CSP, `X-Frame-Options`, `nosniff`, etc. (`next.config.ts`).
 

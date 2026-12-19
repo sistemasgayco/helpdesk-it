@@ -70,8 +70,12 @@ model User {
   active       Boolean  @default(true)
   createdAt    DateTime @default(now())
 
+  // Rol de la persona en la plataforma:
+  // - USUARIO: solo ve las empresas a las que pertenece (Membership).
+  // - TECNICO y ADMINISTRADOR: personal de TI, trabaja en todas las empresas.
+  role Role @default(USUARIO)
+
   // Seguridad
-  isPlatformAdmin    Boolean   @default(false) // gestiona empresas; solo se otorga por consola
   mustChangePassword Boolean   @default(false)
   passwordChangedAt  DateTime?
   lastLoginAt        DateTime?
@@ -91,12 +95,12 @@ model User {
   purchaseApprovals PurchaseApproval[]
 }
 
-// Un usuario puede pertenecer a varias empresas con un rol distinto en cada una.
+// Empresas a las que pertenece un usuario final (rol USUARIO).
+// El personal de TI (TECNICO / ADMINISTRADOR) no necesita membresías.
 model Membership {
   id        String  @id @default(cuid())
   userId    String
   companyId String
-  role      Role    @default(USUARIO)
   user      User    @relation(fields: [userId], references: [id], onDelete: Cascade)
   company   Company @relation(fields: [companyId], references: [id], onDelete: Cascade)
 

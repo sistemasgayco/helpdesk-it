@@ -61,7 +61,7 @@ const sessionInclude = {
       documentNumber: true,
       name: true,
       active: true,
-      isPlatformAdmin: true,
+      role: true,
       mustChangePassword: true,
       mfaEnabled: true,
     },

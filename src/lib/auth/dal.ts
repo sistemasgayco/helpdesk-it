@@ -26,16 +26,39 @@ export async function requireUser(opts?: { allowMustChangePassword?: boolean }) 
   return s;
 }
 
-/** Empresa activa de la sesión, comprobando membresía y que la empresa siga activa. */
+/** true para el personal de TI (técnicos y administradores): ven todas las empresas. */
+export function isStaff(role: Role): boolean {
+  return role === "TECNICO" || role === "ADMINISTRADOR";
+}
+
+/**
+ * ¿Puede este usuario trabajar en esa empresa? El personal de TI puede en
+ * cualquier empresa activa; un usuario final solo en las que pertenece.
+ */
+export async function canAccessCompany(user: { id: string; role: Role }, companyId: string) {
+  const company = await db.company.findUnique({ where: { id: companyId }, select: { id: true, name: true, active: true } });
+  if (!company?.active) return null;
+  if (isStaff(user.role)) return company;
+  const m = await db.membership.findUnique({ where: { userId_companyId: { userId: user.id, companyId } } });
+  return m ? company : null;
+}
+
+/** Empresas que puede ver el usuario. */
+export async function accessibleCompanies(user: { id: string; role: Role }) {
+  return db.company.findMany({
+    where: { active: true, ...(isStaff(user.role) ? {} : { memberships: { some: { userId: user.id } } }) },
+    select: { id: true, name: true },
+    orderBy: { name: "asc" },
+  });
+}
+
+/** Empresa activa de la sesión, comprobando el acceso en cada petición. */
 export const getCompanyContext = cache(async () => {
   const s = await getActiveSession();
   if (!s?.activeCompanyId) return null;
-  const membership = await db.membership.findUnique({
-    where: { userId_companyId: { userId: s.userId, companyId: s.activeCompanyId } },
-    include: { company: { select: { id: true, name: true, active: true } } },
-  });
-  if (!membership || !membership.company.active) return null;
-  return { session: s, user: s.user, company: membership.company, role: membership.role };
+  const company = await canAccessCompany(s.user, s.activeCompanyId);
+  if (!company) return null;
+  return { session: s, user: s.user, company, role: s.user.role };
 });
 
 export type CompanyContext = NonNullable<Awaited<ReturnType<typeof getCompanyContext>>>;
@@ -53,8 +76,9 @@ export async function requireRole(...roles: Role[]): Promise<CompanyContext> {
   return ctx;
 }
 
-export async function requirePlatformAdmin() {
+/** Administrador de TI: no depende de la empresa elegida. */
+export async function requireAdmin() {
   const s = await requireUser();
-  if (!s.user.isPlatformAdmin) redirect("/panel?sin-permiso=1");
+  if (s.user.role !== "ADMINISTRADOR") redirect("/panel?sin-permiso=1");
   return s;
 }

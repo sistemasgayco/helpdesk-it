@@ -1,103 +1,189 @@
 import { db } from "@/lib/db";
-import { requireRole, ROLE_LABEL } from "@/lib/auth/dal";
+import { requireAdmin, ROLE_LABEL } from "@/lib/auth/dal";
 import {
+  addCompanyAction,
   changeRoleAction,
-  createOrAddUserAction,
-  removeMemberAction,
+  createUserAction,
+  removeCompanyAction,
   resetMfaAction,
   resetPasswordAction,
+  toggleUserActiveAction,
+  updateUserAction,
 } from "@/lib/admin/actions";
 import { ActionForm, SubmitButton } from "@/components/action-form";
-import { Badge, Card, Field, Select } from "@/components/ui";
+import { Badge, Button, Card, Field, Select } from "@/components/ui";
+import type { Prisma } from "@/generated/prisma/client";
 
 export const metadata = { title: "Usuarios · Helpdesk IT" };
 
 const fmt = new Intl.DateTimeFormat("es-CO", { dateStyle: "medium", timeStyle: "short", timeZone: "America/Bogota" });
 const ROLES = ["USUARIO", "TECNICO", "ADMINISTRADOR"] as const;
 
-export default async function UsersPage() {
-  const ctx = await requireRole("ADMINISTRADOR");
-  const members = await db.membership.findMany({
-    where: { companyId: ctx.company.id },
-    include: { user: { select: { id: true, name: true, documentNumber: true, email: true, active: true, mfaEnabled: true, lastLoginAt: true, mustChangePassword: true } } },
-    orderBy: { user: { name: "asc" } },
-  });
+export default async function UsersPage(props: PageProps<"/admin/usuarios">) {
+  const admin = await requireAdmin();
+  const sp = await props.searchParams;
+  const q = typeof sp.q === "string" ? sp.q.trim().slice(0, 100) : "";
+  const empresa = typeof sp.empresa === "string" ? sp.empresa.slice(0, 40) : "";
+
+  const where: Prisma.UserWhereInput = {
+    ...(q ? { OR: [{ name: { contains: q, mode: "insensitive" } }, { documentNumber: { contains: q.toUpperCase().replace(/[\s.-]/g, "") } }, { email: { contains: q, mode: "insensitive" } }] } : {}),
+    ...(empresa === "ti" ? { role: { in: ["TECNICO", "ADMINISTRADOR"] } } : empresa ? { memberships: { some: { companyId: empresa } } } : {}),
+  };
+
+  const [companies, users] = await Promise.all([
+    db.company.findMany({ where: { active: true }, select: { id: true, name: true }, orderBy: { name: "asc" } }),
+    db.user.findMany({
+      where,
+      orderBy: [{ role: "desc" }, { name: "asc" }],
+      take: 300,
+      select: {
+        id: true, name: true, documentNumber: true, email: true, role: true, active: true,
+        mfaEnabled: true, mustChangePassword: true, lastLoginAt: true,
+        memberships: { select: { company: { select: { id: true, name: true } } }, orderBy: { company: { name: "asc" } } },
+      },
+    }),
+  ]);
 
   return (
     <div className="space-y-6">
       <div>
-        <h1 className="text-2xl font-bold">Usuarios de {ctx.company.name}</h1>
-        <p className="text-slate-600">Cree usuarios, asigne su rol y restablezca su acceso.</p>
+        <h1 className="text-2xl font-bold">Usuarios</h1>
+        <p className="text-slate-600">
+          Técnicos y administradores trabajan en <strong>todas</strong> las empresas. Los usuarios solo ven las empresas que les asigne.
+        </p>
       </div>
 
       <Card>
-        <h2 className="mb-4 font-semibold">Agregar usuario</h2>
-        <ActionForm action={createOrAddUserAction} className="grid gap-4 md:grid-cols-5 md:items-end">
-          <Field label="Número de documento" name="document" required maxLength={40} />
-          <Field label="Nombre completo" name="name" maxLength={120} />
-          <Field label="Correo de contacto" name="email" type="email" maxLength={254} />
-          <Select label="Rol" name="role" defaultValue="USUARIO">
-            {ROLES.map((r) => <option key={r} value={r}>{ROLE_LABEL[r]}</option>)}
-          </Select>
-          <SubmitButton>Agregar</SubmitButton>
+        <h2 className="mb-4 font-semibold">Crear usuario</h2>
+        <ActionForm action={createUserAction}>
+          <div className="grid gap-4 md:grid-cols-4">
+            <Field label="Número de documento" name="document" required maxLength={40} />
+            <Field label="Nombre completo" name="name" required maxLength={120} />
+            <Field label="Correo de contacto" name="email" type="email" required maxLength={254} />
+            <Select label="Rol" name="role" defaultValue="USUARIO">
+              {ROLES.map((r) => <option key={r} value={r}>{ROLE_LABEL[r]}</option>)}
+            </Select>
+          </div>
+          <fieldset>
+            <legend className="text-sm font-medium text-slate-700">Empresas (solo para el rol Usuario)</legend>
+            <div className="mt-2 flex flex-wrap gap-x-5 gap-y-2">
+              {companies.map((c) => (
+                <label key={c.id} className="flex items-center gap-2 text-sm">
+                  <input type="checkbox" name="companyIds" value={c.id} className="size-4" /> {c.name}
+                </label>
+              ))}
+              {companies.length === 0 && <span className="text-sm text-slate-500">Primero cree una empresa en «Empresas».</span>}
+            </div>
+          </fieldset>
+          <SubmitButton>Crear usuario</SubmitButton>
         </ActionForm>
         <p className="mt-3 text-xs text-slate-500">
-          Si el documento ya existe en la plataforma, la persona solo se agrega a esta empresa (no hace falta nombre ni correo). Si es nueva, se genera una contraseña temporal que el usuario debe cambiar al entrar. En su primer acceso también tendrá que activar la verificación en dos pasos.
+          Se genera una contraseña temporal que la persona debe cambiar al entrar. En su primer acceso también activa la verificación en dos pasos.
         </p>
       </Card>
+
+      <form className="flex flex-wrap items-end gap-3" method="get">
+        <div className="w-64"><Field label="Buscar" name="q" defaultValue={q} placeholder="Nombre, documento o correo" /></div>
+        <div className="w-64">
+          <Select label="Mostrar" name="empresa" defaultValue={empresa}>
+            <option value="">Todos</option>
+            <option value="ti">Solo personal de TI</option>
+            {companies.map((c) => <option key={c.id} value={c.id}>Usuarios de {c.name}</option>)}
+          </Select>
+        </div>
+        <Button type="submit" variant="secondary">Filtrar</Button>
+      </form>
 
       <Card className="overflow-x-auto p-0">
         <table className="w-full text-left text-sm">
           <thead className="bg-slate-50 text-xs uppercase text-slate-500">
             <tr>
-              <th className="px-4 py-3">Usuario</th>
+              <th className="px-4 py-3">Persona</th>
               <th className="px-4 py-3">Rol</th>
+              <th className="px-4 py-3">Empresas</th>
               <th className="px-4 py-3">Seguridad</th>
               <th className="px-4 py-3">Acciones</th>
             </tr>
           </thead>
           <tbody className="divide-y">
-            {members.map(({ user, role }) => {
-              const self = user.id === ctx.user.id;
+            {users.map((u) => {
+              const self = u.id === admin.userId;
+              const staff = u.role !== "USUARIO";
+              const missing = companies.filter((c) => !u.memberships.some((m) => m.company.id === c.id));
               return (
-                <tr key={user.id} className="align-top">
+                <tr key={u.id} className={`align-top ${u.active ? "" : "bg-slate-50 text-slate-500"}`}>
                   <td className="px-4 py-3">
-                    <p className="font-medium">{user.name}{self && " (usted)"}</p>
-                    <p className="text-slate-500">Doc. {user.documentNumber} · {user.email}</p>
-                    <p className="text-xs text-slate-400">Último acceso: {user.lastLoginAt ? fmt.format(user.lastLoginAt) : "nunca"}</p>
+                    <p className="font-medium">{u.name}{self && " (usted)"}</p>
+                    <p className="text-slate-500">Doc. {u.documentNumber}</p>
+                    <p className="text-slate-500">{u.email}</p>
+                    <p className="text-xs text-slate-400">Último acceso: {u.lastLoginAt ? fmt.format(u.lastLoginAt) : "nunca"}</p>
+                    <details className="mt-2">
+                      <summary className="cursor-pointer text-xs text-blue-700">Editar datos</summary>
+                      <ActionForm action={updateUserAction} className="mt-2 w-64 space-y-2">
+                        <input type="hidden" name="userId" value={u.id} />
+                        <Field label="Documento" name="document" defaultValue={u.documentNumber} required maxLength={40} />
+                        <Field label="Nombre" name="name" defaultValue={u.name} required maxLength={120} />
+                        <Field label="Correo" name="email" type="email" defaultValue={u.email} required maxLength={254} />
+                        <SubmitButton variant="secondary">Guardar datos</SubmitButton>
+                      </ActionForm>
+                    </details>
                   </td>
                   <td className="px-4 py-3">
-                    {self ? (
-                      ROLE_LABEL[role]
-                    ) : (
+                    {self ? ROLE_LABEL[u.role] : (
                       <ActionForm action={changeRoleAction} className="flex flex-col gap-2">
-                        <input type="hidden" name="userId" value={user.id} />
-                        <Select name="role" defaultValue={role} aria-label="Rol">
+                        <input type="hidden" name="userId" value={u.id} />
+                        <Select name="role" defaultValue={u.role} aria-label="Rol">
                           {ROLES.map((r) => <option key={r} value={r}>{ROLE_LABEL[r]}</option>)}
                         </Select>
                         <SubmitButton variant="secondary">Guardar rol</SubmitButton>
                       </ActionForm>
                     )}
                   </td>
+                  <td className="px-4 py-3">
+                    {staff ? (
+                      <Badge>Todas las empresas</Badge>
+                    ) : (
+                      <div className="space-y-2">
+                        {u.memberships.length === 0 && <p className="text-xs text-red-700">Sin empresa: no podrá trabajar.</p>}
+                        {u.memberships.map(({ company }) => (
+                          <ActionForm key={company.id} action={removeCompanyAction} className="flex items-center gap-2">
+                            <input type="hidden" name="userId" value={u.id} />
+                            <input type="hidden" name="companyId" value={company.id} />
+                            <span>{company.name}</span>
+                            <button type="submit" className="text-xs text-red-700 hover:underline" aria-label={`Quitar ${company.name}`}>quitar</button>
+                          </ActionForm>
+                        ))}
+                        {missing.length > 0 && (
+                          <ActionForm action={addCompanyAction} className="flex gap-2">
+                            <input type="hidden" name="userId" value={u.id} />
+                            <Select name="companyId" aria-label="Agregar empresa">
+                              {missing.map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}
+                            </Select>
+                            <SubmitButton variant="secondary">Agregar</SubmitButton>
+                          </ActionForm>
+                        )}
+                      </div>
+                    )}
+                  </td>
                   <td className="space-x-1 space-y-1 px-4 py-3">
-                    {user.mfaEnabled ? <Badge>MFA activo</Badge> : <Badge>MFA pendiente</Badge>}
-                    {user.mustChangePassword && <Badge>Contraseña temporal</Badge>}
-                    {!user.active && <Badge>Desactivado</Badge>}
+                    <Badge>{u.mfaEnabled ? "MFA activo" : "MFA pendiente"}</Badge>
+                    {u.mustChangePassword && <Badge>Contraseña temporal</Badge>}
+                    {!u.active && <Badge>Desactivado</Badge>}
                   </td>
                   <td className="px-4 py-3">
                     {!self && (
                       <div className="flex flex-col gap-2">
                         <ActionForm action={resetPasswordAction} className="space-y-2">
-                          <input type="hidden" name="userId" value={user.id} />
+                          <input type="hidden" name="userId" value={u.id} />
                           <SubmitButton variant="secondary">Restablecer contraseña</SubmitButton>
                         </ActionForm>
                         <ActionForm action={resetMfaAction} className="space-y-2">
-                          <input type="hidden" name="userId" value={user.id} />
+                          <input type="hidden" name="userId" value={u.id} />
                           <SubmitButton variant="secondary">Restablecer MFA</SubmitButton>
                         </ActionForm>
-                        <ActionForm action={removeMemberAction} className="space-y-2">
-                          <input type="hidden" name="userId" value={user.id} />
-                          <SubmitButton variant="danger">Quitar de la empresa</SubmitButton>
+                        <ActionForm action={toggleUserActiveAction} className="space-y-2">
+                          <input type="hidden" name="userId" value={u.id} />
+                          <SubmitButton variant={u.active ? "danger" : "secondary"}>{u.active ? "Desactivar cuenta" : "Activar cuenta"}</SubmitButton>
                         </ActionForm>
                       </div>
                     )}

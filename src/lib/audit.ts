@@ -23,7 +23,10 @@ export type AuditAction =
   | "user.role_changed"
   | "user.removed"
   | "user.password_reset"
-  | "user.mfa_reset";
+  | "user.mfa_reset"
+  | "user.deactivated"
+  | "user.activated"
+  | "user.updated";
 
 export async function audit(entry: {
   action: AuditAction;

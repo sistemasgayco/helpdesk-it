@@ -1,5 +1,5 @@
 import { db } from "@/lib/db";
-import { requireRole } from "@/lib/auth/dal";
+import { requireAdmin } from "@/lib/auth/dal";
 import { Card } from "@/components/ui";
 
 export const metadata = { title: "Auditoría · Helpdesk IT" };
@@ -22,22 +22,24 @@ const LABELS: Record<string, string> = {
   "company.created": "Creó la empresa",
   "company.updated": "Modificó la empresa",
   "user.created": "Creó usuario",
-  "user.added": "Agregó usuario existente",
+  "user.added": "Agregó empresa al usuario",
   "user.role_changed": "Cambió rol",
-  "user.removed": "Quitó usuario",
+  "user.removed": "Quitó empresa al usuario",
   "user.password_reset": "Restableció contraseña",
   "user.mfa_reset": "Restableció MFA",
+  "user.deactivated": "Desactivó cuenta",
+  "user.activated": "Activó cuenta",
+  "user.updated": "Editó datos del usuario",
+  "admin.created_cli": "Administrador creado por consola",
+  "admin.promoted_cli": "Administrador promovido por consola",
 };
 
 export default async function AuditPage() {
-  const ctx = await requireRole("ADMINISTRADOR");
-  const memberIds = (await db.membership.findMany({ where: { companyId: ctx.company.id }, select: { userId: true } })).map((m) => m.userId);
-  // Eventos de esta empresa, más los eventos de cuenta (sin empresa) de sus miembros.
-  const logs = await db.auditLog.findMany({
-    where: { OR: [{ companyId: ctx.company.id }, { companyId: null, actorId: { in: memberIds } }] },
-    orderBy: { createdAt: "desc" },
-    take: 200,
-  });
+  await requireAdmin();
+  const logs = await db.auditLog.findMany({ orderBy: { createdAt: "desc" }, take: 300 });
+  const companyNames = new Map(
+    (await db.company.findMany({ select: { id: true, name: true } })).map((c) => [c.id, c.name]),
+  );
   const ids = [...new Set(logs.flatMap((l) => [l.actorId, l.targetId]).filter((x): x is string => !!x))];
   const users = new Map(
     (await db.user.findMany({ where: { id: { in: ids } }, select: { id: true, name: true } })).map((u) => [u.id, u.name]),
@@ -47,7 +49,7 @@ export default async function AuditPage() {
     <div className="space-y-6">
       <div>
         <h1 className="text-2xl font-bold">Auditoría de seguridad</h1>
-        <p className="text-slate-600">Últimos 200 eventos de {ctx.company.name}.</p>
+        <p className="text-slate-600">Últimos 300 eventos de toda la plataforma.</p>
       </div>
       <Card className="overflow-x-auto p-0">
         <table className="w-full text-left text-sm">
@@ -57,6 +59,7 @@ export default async function AuditPage() {
               <th className="px-4 py-3">Quién</th>
               <th className="px-4 py-3">Evento</th>
               <th className="px-4 py-3">Sobre</th>
+              <th className="px-4 py-3">Empresa</th>
             </tr>
           </thead>
           <tbody className="divide-y">
@@ -66,6 +69,7 @@ export default async function AuditPage() {
                 <td className="px-4 py-2">{l.actorId ? users.get(l.actorId) ?? "—" : "—"}</td>
                 <td className="px-4 py-2">{LABELS[l.action] ?? l.action}</td>
                 <td className="px-4 py-2 text-slate-600">{l.targetId ? users.get(l.targetId) ?? "—" : ""}</td>
+                <td className="px-4 py-2 text-slate-600">{l.companyId ? companyNames.get(l.companyId) ?? "—" : ""}</td>
               </tr>
             ))}
           </tbody>

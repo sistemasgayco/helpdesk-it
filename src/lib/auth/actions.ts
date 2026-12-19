@@ -10,7 +10,7 @@ import { burnPasswordCheck, hashPassword, normalizeDocument, passwordPolicyError
 import { isRateLimited, pruneAuthTables, recordAttempt } from "./rate-limit";
 import { createSession, destroyCurrentSession, getRawSession, revokeUserSessions } from "./session";
 import { generateRecoveryCodes, hashRecoveryCode, normalizeRecoveryCode, verifyTotp } from "./totp";
-import { requireUser } from "./dal";
+import { accessibleCompanies, canAccessCompany, requireUser } from "./dal";
 
 export type FormState = { error?: string; ok?: string } | undefined;
 
@@ -23,14 +23,11 @@ function str(fd: FormData, name: string, max = 200): string {
   return typeof v === "string" ? v.slice(0, max) : "";
 }
 
-/** Empresa por defecto: la única activa a la que pertenece, si es una sola. */
+/** Empresa por defecto: la única a la que tiene acceso, si es una sola. */
 async function defaultCompanyId(userId: string): Promise<string | null> {
-  const ms = await db.membership.findMany({
-    where: { userId, company: { active: true } },
-    select: { companyId: true },
-    take: 2,
-  });
-  return ms.length === 1 ? ms[0].companyId : null;
+  const user = await db.user.findUniqueOrThrow({ where: { id: userId }, select: { id: true, role: true } });
+  const companies = await accessibleCompanies(user);
+  return companies.length === 1 ? companies[0].id : null;
 }
 
 async function finishLogin(pendingSessionId: string, userId: string, recoveryCodes?: string[]) {
@@ -176,11 +173,7 @@ export async function logoutAction() {
 export async function selectCompanyAction(fd: FormData) {
   const s = await requireUser();
   const companyId = str(fd, "companyId", 40);
-  const m = await db.membership.findUnique({
-    where: { userId_companyId: { userId: s.userId, companyId } },
-    include: { company: { select: { active: true } } },
-  });
-  if (!m || !m.company.active) redirect("/empresa");
+  if (!(await canAccessCompany(s.user, companyId))) redirect("/empresa");
   await db.session.update({ where: { id: s.id }, data: { activeCompanyId: companyId } });
   await audit({ action: "company.selected", actorId: s.userId, companyId });
   redirect("/panel");

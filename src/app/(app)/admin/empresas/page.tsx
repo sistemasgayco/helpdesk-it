@@ -1,23 +1,23 @@
 import { db } from "@/lib/db";
-import { requirePlatformAdmin } from "@/lib/auth/dal";
-import { createCompanyAction, toggleCompanyAction } from "@/lib/admin/actions";
+import { requireAdmin } from "@/lib/auth/dal";
+import { createCompanyAction, toggleCompanyAction, updateCompanyAction } from "@/lib/admin/actions";
 import { ActionForm, SubmitButton } from "@/components/action-form";
 import { Badge, Card, Field } from "@/components/ui";
 
 export const metadata = { title: "Empresas · Helpdesk IT" };
 
 export default async function CompaniesPage() {
-  await requirePlatformAdmin();
+  await requireAdmin();
   const companies = await db.company.findMany({
     orderBy: { name: "asc" },
-    include: { _count: { select: { memberships: true } } },
+    include: { _count: { select: { memberships: true } } }, // usuarios finales
   });
 
   return (
     <div className="space-y-6">
       <div>
         <h1 className="text-2xl font-bold">Empresas</h1>
-        <p className="text-slate-600">Solo el administrador de la plataforma ve esta sección.</p>
+        <p className="text-slate-600">Solo los administradores ven esta sección.</p>
       </div>
       <Card>
         <h2 className="mb-4 font-semibold">Nueva empresa</h2>
@@ -33,7 +33,7 @@ export default async function CompaniesPage() {
             <tr>
               <th className="px-4 py-3">Empresa</th>
               <th className="px-4 py-3">NIT</th>
-              <th className="px-4 py-3">Usuarios</th>
+              <th className="px-4 py-3">Usuarios finales</th>
               <th className="px-4 py-3">Estado</th>
               <th className="px-4 py-3"></th>
             </tr>
@@ -41,7 +41,18 @@ export default async function CompaniesPage() {
           <tbody className="divide-y">
             {companies.map((c) => (
               <tr key={c.id}>
-                <td className="px-4 py-3 font-medium">{c.name}</td>
+                <td className="px-4 py-3">
+                  <p className="font-medium">{c.name}</p>
+                  <details className="mt-1">
+                    <summary className="cursor-pointer text-xs text-blue-700">Editar</summary>
+                    <ActionForm action={updateCompanyAction} className="mt-2 w-64 space-y-2">
+                      <input type="hidden" name="companyId" value={c.id} />
+                      <Field label="Nombre" name="name" defaultValue={c.name} required maxLength={120} />
+                      <Field label="NIT" name="taxId" defaultValue={c.taxId ?? ""} maxLength={30} />
+                      <SubmitButton variant="secondary">Guardar</SubmitButton>
+                    </ActionForm>
+                  </details>
+                </td>
                 <td className="px-4 py-3 text-slate-600">{c.taxId ?? "—"}</td>
                 <td className="px-4 py-3">{c._count.memberships}</td>
                 <td className="px-4 py-3"><Badge>{c.active ? "Activa" : "Inactiva"}</Badge></td>

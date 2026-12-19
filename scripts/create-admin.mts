@@ -1,4 +1,4 @@
-// Crea (o promueve) el administrador de la plataforma desde la consola del servidor.
+// Crea (o promueve) un administrador de TI desde la consola del servidor.
 // Uso: npm run admin:create
 import "dotenv/config";
 import { createInterface } from "node:readline/promises";
@@ -33,7 +33,7 @@ async function askSecret(q: string) {
 }
 
 try {
-  console.log("== Crear administrador de la plataforma Helpdesk IT ==\n");
+  console.log("== Crear administrador de Helpdesk IT ==\n");
   const documentNumber = normalizeDocument(await ask("Número de documento (será su usuario): "));
   if (!documentNumber) throw new Error("Número de documento no válido: use solo números y letras (4 a 20)");
 
@@ -56,18 +56,17 @@ try {
   const passwordHash = await hashPassword(password);
 
   const user = existing
-    ? await db.user.update({ where: { id: existing.id }, data: { isPlatformAdmin: true, active: true, passwordHash, mustChangePassword: false, passwordChangedAt: new Date() } })
-    : await db.user.create({ data: { documentNumber, email, name, passwordHash, isPlatformAdmin: true, passwordChangedAt: new Date() } });
+    ? await db.user.update({ where: { id: existing.id }, data: { role: "ADMINISTRADOR", active: true, passwordHash, mustChangePassword: false, passwordChangedAt: new Date() } })
+    : await db.user.create({ data: { documentNumber, email, name, passwordHash, role: "ADMINISTRADOR", passwordChangedAt: new Date() } });
 
   if (companyName) {
-    const company = await db.company.create({ data: { name: companyName } });
-    await db.membership.create({ data: { userId: user.id, companyId: company.id, role: "ADMINISTRADOR" } });
-    console.log(`✓ Empresa «${companyName}» creada con el documento ${documentNumber} como administrador.`);
+    await db.company.create({ data: { name: companyName } });
+    console.log(`✓ Empresa «${companyName}» creada.`);
   }
   await db.session.deleteMany({ where: { userId: user.id } });
   await db.auditLog.create({ data: { action: existing ? "admin.promoted_cli" : "admin.created_cli", actorId: user.id, targetId: user.id } });
 
-  console.log(`✓ ${name} (documento ${documentNumber}) es administrador de la plataforma.`);
+  console.log(`✓ ${name} (documento ${documentNumber}) es administrador (acceso a todas las empresas).`);
   console.log(`  Inicie sesión con el número de documento ${documentNumber} y su contraseña.`);
   console.log("  Al entrar por primera vez deberá configurar la verificación en dos pasos.");
 } catch (e) {

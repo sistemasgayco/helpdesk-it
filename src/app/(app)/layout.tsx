@@ -6,13 +6,11 @@ import { Button } from "@/components/ui";
 export default async function AppLayout({ children }: LayoutProps<"/">) {
   const s = await requireUser();
   const ctx = await getCompanyContext();
-  const isAdmin = ctx?.role === "ADMINISTRADOR";
+  const isAdmin = s.user.role === "ADMINISTRADOR";
 
   const nav = [
     { href: "/panel", label: "Panel", show: !!ctx },
-    { href: "/admin/usuarios", label: "Usuarios", show: isAdmin },
-    { href: "/admin/auditoria", label: "Auditoría", show: isAdmin },
-    { href: "/admin/empresas", label: "Empresas", show: s.user.isPlatformAdmin },
+    { href: "/admin", label: "Administración", show: isAdmin },
     { href: "/cuenta", label: "Mi cuenta", show: true },
   ].filter((n) => n.show);
 
@@ -32,6 +30,7 @@ export default async function AppLayout({ children }: LayoutProps<"/">) {
             {ctx ? (
               <Link href="/empresa" className="rounded-md border border-slate-200 px-3 py-1.5 hover:bg-slate-50" title="Cambiar de empresa">
                 {ctx.company.name} · <span className="text-slate-500">{ROLE_LABEL[ctx.role]}</span>
+                <span className="ml-1 text-xs text-blue-700">cambiar</span>
               </Link>
             ) : (
               <Link href="/empresa" className="text-blue-700 hover:underline">Elegir empresa</Link>
