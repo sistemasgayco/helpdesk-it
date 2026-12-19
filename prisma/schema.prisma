@@ -62,9 +62,10 @@ model Company {
 }
 
 model User {
-  id           String   @id @default(cuid())
-  email        String   @unique
-  name         String
+  id             String   @id @default(cuid())
+  documentNumber String   @unique // número de documento: es el usuario para iniciar sesión
+  email          String   @unique // correo de contacto
+  name           String
   passwordHash String?
   active       Boolean  @default(true)
   createdAt    DateTime @default(now())

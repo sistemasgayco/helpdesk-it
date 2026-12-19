@@ -58,6 +58,7 @@ const sessionInclude = {
     select: {
       id: true,
       email: true,
+      documentNumber: true,
       name: true,
       active: true,
       isPlatformAdmin: true,

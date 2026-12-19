@@ -5,7 +5,7 @@ import { revalidatePath } from "next/cache";
 import { db } from "@/lib/db";
 import { audit } from "@/lib/audit";
 import { requirePlatformAdmin, requireRole } from "@/lib/auth/dal";
-import { generateTempPassword, hashPassword } from "@/lib/auth/password";
+import { generateTempPassword, hashPassword, normalizeDocument } from "@/lib/auth/password";
 import { revokeUserSessions } from "@/lib/auth/session";
 import type { FormState } from "@/lib/auth/actions";
 import type { Role } from "@/generated/prisma/client";
@@ -42,12 +42,14 @@ async function canManageCredentials(actorIsPlatformAdmin: boolean, companyId: st
 export async function createOrAddUserAction(_prev: FormState, fd: FormData): Promise<FormState> {
   const ctx = await requireRole("ADMINISTRADOR");
   const name = str(fd, "name", 120);
+  const documentNumber = normalizeDocument(str(fd, "document", 40));
   const email = str(fd, "email", 254).toLowerCase();
   const role = parseRole(str(fd, "role", 20));
-  if (!EMAIL_RE.test(email)) return { error: "Correo no válido." };
+  if (!documentNumber) return { error: "Número de documento no válido: use solo números y letras (4 a 20)." };
   if (!role) return { error: "Rol no válido." };
 
-  const existing = await db.user.findUnique({ where: { email }, select: { id: true } });
+  // El documento identifica a la persona en toda la plataforma.
+  const existing = await db.user.findUnique({ where: { documentNumber }, select: { id: true } });
   if (existing) {
     const already = await db.membership.findUnique({
       where: { userId_companyId: { userId: existing.id, companyId: ctx.company.id } },
@@ -60,10 +62,15 @@ export async function createOrAddUserAction(_prev: FormState, fd: FormData): Pro
   }
 
   if (name.length < 2) return { error: "Escriba el nombre completo." };
+  if (!EMAIL_RE.test(email)) return { error: "Correo no válido." };
+  if (await db.user.findUnique({ where: { email }, select: { id: true } })) {
+    return { error: "Ese correo ya está registrado con otro número de documento." };
+  }
   const temp = generateTempPassword();
   const user = await db.user.create({
     data: {
       name,
+      documentNumber,
       email,
       passwordHash: await hashPassword(temp),
       mustChangePassword: true,

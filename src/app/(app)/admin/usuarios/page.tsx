@@ -19,7 +19,7 @@ export default async function UsersPage() {
   const ctx = await requireRole("ADMINISTRADOR");
   const members = await db.membership.findMany({
     where: { companyId: ctx.company.id },
-    include: { user: { select: { id: true, name: true, email: true, active: true, mfaEnabled: true, lastLoginAt: true, mustChangePassword: true } } },
+    include: { user: { select: { id: true, name: true, documentNumber: true, email: true, active: true, mfaEnabled: true, lastLoginAt: true, mustChangePassword: true } } },
     orderBy: { user: { name: "asc" } },
   });
 
@@ -32,16 +32,17 @@ export default async function UsersPage() {
 
       <Card>
         <h2 className="mb-4 font-semibold">Agregar usuario</h2>
-        <ActionForm action={createOrAddUserAction} className="grid gap-4 md:grid-cols-4 md:items-end">
+        <ActionForm action={createOrAddUserAction} className="grid gap-4 md:grid-cols-5 md:items-end">
+          <Field label="Número de documento" name="document" required maxLength={40} />
           <Field label="Nombre completo" name="name" maxLength={120} />
-          <Field label="Correo" name="email" type="email" required maxLength={254} />
+          <Field label="Correo de contacto" name="email" type="email" maxLength={254} />
           <Select label="Rol" name="role" defaultValue="USUARIO">
             {ROLES.map((r) => <option key={r} value={r}>{ROLE_LABEL[r]}</option>)}
           </Select>
           <SubmitButton>Agregar</SubmitButton>
         </ActionForm>
         <p className="mt-3 text-xs text-slate-500">
-          Se genera una contraseña temporal que el usuario debe cambiar al entrar. En su primer acceso también tendrá que activar la verificación en dos pasos.
+          Si el documento ya existe en la plataforma, la persona solo se agrega a esta empresa (no hace falta nombre ni correo). Si es nueva, se genera una contraseña temporal que el usuario debe cambiar al entrar. En su primer acceso también tendrá que activar la verificación en dos pasos.
         </p>
       </Card>
 
@@ -62,7 +63,7 @@ export default async function UsersPage() {
                 <tr key={user.id} className="align-top">
                   <td className="px-4 py-3">
                     <p className="font-medium">{user.name}{self && " (usted)"}</p>
-                    <p className="text-slate-500">{user.email}</p>
+                    <p className="text-slate-500">Doc. {user.documentNumber} · {user.email}</p>
                     <p className="text-xs text-slate-400">Último acceso: {user.lastLoginAt ? fmt.format(user.lastLoginAt) : "nunca"}</p>
                   </td>
                   <td className="px-4 py-3">

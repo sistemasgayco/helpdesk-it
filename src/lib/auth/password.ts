@@ -43,14 +43,25 @@ const COMMON = [
   "bienvenido", "letmein", "iloveyou", "colombia", "soporte", "helpdesk",
 ];
 
+/**
+ * Normaliza un número de documento (cédula, CE, pasaporte): quita puntos,
+ * espacios y guiones y pasa a mayúsculas. Devuelve null si no es válido.
+ */
+export function normalizeDocument(input: string): string | null {
+  const doc = input.trim().toUpperCase().replace(/[\s.\-]/g, "");
+  return /^[A-Z0-9]{4,20}$/.test(doc) ? doc : null;
+}
+
 /** Devuelve un mensaje de error, o null si la contraseña cumple la política. */
-export function passwordPolicyError(password: string, email?: string): string | null {
+export function passwordPolicyError(password: string, email?: string, documentNumber?: string): string | null {
   if (password.length < 12) return "La contraseña debe tener al menos 12 caracteres.";
   if (password.length > 128) return "La contraseña no puede superar 128 caracteres.";
   const classes = [/[a-z]/, /[A-Z]/, /\d/, /[^A-Za-z0-9]/].filter((r) => r.test(password)).length;
   if (classes < 3) return "Use al menos tres de estos: minúsculas, mayúsculas, números y símbolos.";
   const lower = password.toLowerCase();
-  if (email && lower.includes(email.toLowerCase().split("@")[0])) return "La contraseña no puede contener su usuario de correo.";
+  const local = email?.toLowerCase().split("@")[0] ?? "";
+  if (local.length >= 4 && lower.includes(local)) return "La contraseña no puede contener su usuario de correo.";
+  if (documentNumber && lower.includes(documentNumber.toLowerCase())) return "La contraseña no puede contener su número de documento.";
   if (COMMON.some((w) => lower.includes(w))) return "La contraseña es demasiado común o predecible.";
   if (/(.)\1{3,}/.test(password)) return "La contraseña no puede repetir el mismo carácter tantas veces.";
   return null;

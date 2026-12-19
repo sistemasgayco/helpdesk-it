@@ -44,7 +44,7 @@ El modelo de datos está en `prisma/schema.prisma`.
 npm run admin:create
 ```
 
-Pide correo, nombre, contraseña (oculta) y, opcionalmente, la primera empresa.
+Pide número de documento (será el usuario para entrar), nombre, correo de contacto, contraseña (oculta) y, opcionalmente, la primera empresa.
 Ese usuario queda como **administrador de la plataforma** (puede crear empresas)
 y como administrador de la empresa creada. En su primer acceso configura la
 verificación en dos pasos.

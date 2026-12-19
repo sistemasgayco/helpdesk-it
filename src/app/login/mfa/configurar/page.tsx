@@ -24,7 +24,7 @@ export default async function MfaSetupPage() {
     secret = generateTotpSecret();
     await db.session.update({ where: { id: s.id }, data: { mfaPendingSecretEnc: encrypt(secret) } });
   }
-  const qr = await QRCode.toDataURL(otpauthUri(secret, s.user.email), { margin: 1, width: 220 });
+  const qr = await QRCode.toDataURL(otpauthUri(secret, s.user.documentNumber), { margin: 1, width: 220 });
   const grouped = secret.match(/.{1,4}/g)?.join(" ");
 
   return (

@@ -6,7 +6,7 @@ import { db } from "@/lib/db";
 import { audit } from "@/lib/audit";
 import { clientIp } from "@/lib/request";
 import { decrypt, encrypt } from "./crypto";
-import { burnPasswordCheck, hashPassword, passwordPolicyError, verifyPassword } from "./password";
+import { burnPasswordCheck, hashPassword, normalizeDocument, passwordPolicyError, verifyPassword } from "./password";
 import { isRateLimited, pruneAuthTables, recordAttempt } from "./rate-limit";
 import { createSession, destroyCurrentSession, getRawSession, revokeUserSessions } from "./session";
 import { generateRecoveryCodes, hashRecoveryCode, normalizeRecoveryCode, verifyTotp } from "./totp";
@@ -14,7 +14,7 @@ import { requireUser } from "./dal";
 
 export type FormState = { error?: string; ok?: string } | undefined;
 
-const GENERIC_LOGIN_ERROR = "Correo o contraseña incorrectos.";
+const GENERIC_LOGIN_ERROR = "Número de documento o contraseña incorrectos.";
 const BLOCKED_ERROR = "Demasiados intentos fallidos. Espere 15 minutos e inténtelo de nuevo.";
 const MAX_MFA_FAILURES_PER_SESSION = 5;
 
@@ -46,29 +46,29 @@ async function finishLogin(pendingSessionId: string, userId: string, recoveryCod
 // --- Paso 1: correo y contraseña --------------------------------------------
 
 export async function loginAction(_prev: FormState, fd: FormData): Promise<FormState> {
-  const email = str(fd, "email", 254).trim().toLowerCase();
+  const doc = normalizeDocument(str(fd, "document", 40));
   const password = str(fd, "password", 129);
-  if (!email || !password || password.length > 128) return { error: GENERIC_LOGIN_ERROR };
+  if (!doc || !password || password.length > 128) return { error: GENERIC_LOGIN_ERROR };
 
   const ip = await clientIp();
-  if (await isRateLimited("PASSWORD", email, ip)) {
-    await audit({ action: "login.blocked", detail: { email } });
+  if (await isRateLimited("PASSWORD", doc, ip)) {
+    await audit({ action: "login.blocked", detail: { document: doc } });
     return { error: BLOCKED_ERROR };
   }
 
   const user = await db.user.findUnique({
-    where: { email },
+    where: { documentNumber: doc },
     select: { id: true, active: true, passwordHash: true, mfaEnabled: true },
   });
 
   const valid = user?.passwordHash ? await verifyPassword(password, user.passwordHash) : (await burnPasswordCheck(password), false);
   if (!user || !valid || !user.active) {
-    await recordAttempt("PASSWORD", email, ip, false);
-    await audit({ action: "login.fail", actorId: user?.id, detail: { email } });
+    await recordAttempt("PASSWORD", doc, ip, false);
+    await audit({ action: "login.fail", actorId: user?.id, detail: { document: doc } });
     return { error: GENERIC_LOGIN_ERROR };
   }
 
-  await recordAttempt("PASSWORD", email, ip, true);
+  await recordAttempt("PASSWORD", doc, ip, true);
   void pruneAuthTables().catch(() => undefined);
 
   await destroyCurrentSession();
@@ -194,13 +194,13 @@ export async function changePasswordAction(_prev: FormState, fd: FormData): Prom
   const next = str(fd, "next", 129);
   const confirm = str(fd, "confirm", 129);
 
-  const user = await db.user.findUnique({ where: { id: s.userId }, select: { passwordHash: true, email: true } });
+  const user = await db.user.findUnique({ where: { id: s.userId }, select: { passwordHash: true, email: true, documentNumber: true } });
   if (!user?.passwordHash || !(await verifyPassword(current, user.passwordHash))) {
     return { error: "La contraseña actual no es correcta." };
   }
   if (next !== confirm) return { error: "La nueva contraseña y su confirmación no coinciden." };
   if (next === current) return { error: "La nueva contraseña debe ser distinta de la actual." };
-  const policy = passwordPolicyError(next, user.email);
+  const policy = passwordPolicyError(next, user.email, user.documentNumber);
   if (policy) return { error: policy };
 
   await db.user.update({

@@ -5,7 +5,7 @@ import { createInterface } from "node:readline/promises";
 import { Writable } from "node:stream";
 import { PrismaPg } from "@prisma/adapter-pg";
 import { PrismaClient } from "../src/generated/prisma/client.ts";
-import { hashPassword, passwordPolicyError } from "../src/lib/auth/password.ts";
+import { hashPassword, normalizeDocument, passwordPolicyError } from "../src/lib/auth/password.ts";
 
 const db = new PrismaClient({ adapter: new PrismaPg({ connectionString: process.env.DATABASE_URL! }) });
 
@@ -34,16 +34,19 @@ async function askSecret(q: string) {
 
 try {
   console.log("== Crear administrador de la plataforma Helpdesk IT ==\n");
-  const email = (await ask("Correo: ")).toLowerCase();
-  if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) throw new Error("Correo no válido");
+  const documentNumber = normalizeDocument(await ask("Número de documento (será su usuario): "));
+  if (!documentNumber) throw new Error("Número de documento no válido: use solo números y letras (4 a 20)");
 
-  const existing = await db.user.findUnique({ where: { email } });
+  const existing = await db.user.findUnique({ where: { documentNumber } });
   const name = existing ? existing.name : await ask("Nombre completo: ");
+  const email = existing ? existing.email : (await ask("Correo de contacto: ")).toLowerCase();
+  if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) throw new Error("Correo no válido");
+  if (!existing && (await db.user.findUnique({ where: { email } }))) throw new Error("Ese correo ya está registrado con otro documento");
 
   let password = "";
   for (;;) {
     password = await askSecret("Contraseña (mín. 12 caracteres): ");
-    const err = passwordPolicyError(password, email);
+    const err = passwordPolicyError(password, email, documentNumber);
     if (err) { console.log(`  ✗ ${err}`); continue; }
     if ((await askSecret("Repita la contraseña: ")) !== password) { console.log("  ✗ No coinciden"); continue; }
     break;
@@ -54,17 +57,18 @@ try {
 
   const user = existing
     ? await db.user.update({ where: { id: existing.id }, data: { isPlatformAdmin: true, active: true, passwordHash, mustChangePassword: false, passwordChangedAt: new Date() } })
-    : await db.user.create({ data: { email, name, passwordHash, isPlatformAdmin: true, passwordChangedAt: new Date() } });
+    : await db.user.create({ data: { documentNumber, email, name, passwordHash, isPlatformAdmin: true, passwordChangedAt: new Date() } });
 
   if (companyName) {
     const company = await db.company.create({ data: { name: companyName } });
     await db.membership.create({ data: { userId: user.id, companyId: company.id, role: "ADMINISTRADOR" } });
-    console.log(`✓ Empresa «${companyName}» creada con ${email} como administrador.`);
+    console.log(`✓ Empresa «${companyName}» creada con el documento ${documentNumber} como administrador.`);
   }
   await db.session.deleteMany({ where: { userId: user.id } });
   await db.auditLog.create({ data: { action: existing ? "admin.promoted_cli" : "admin.created_cli", actorId: user.id, targetId: user.id } });
 
-  console.log(`✓ ${email} es administrador de la plataforma.`);
+  console.log(`✓ ${name} (documento ${documentNumber}) es administrador de la plataforma.`);
+  console.log(`  Inicie sesión con el número de documento ${documentNumber} y su contraseña.`);
   console.log("  Al entrar por primera vez deberá configurar la verificación en dos pasos.");
 } catch (e) {
   console.error("✗ Error:", e instanceof Error ? e.message : e);

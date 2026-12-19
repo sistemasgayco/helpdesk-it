@@ -25,7 +25,7 @@ export default async function AccountPage(props: PageProps<"/cuenta">) {
     <div className="grid gap-6 lg:grid-cols-2">
       <div className="lg:col-span-2">
         <h1 className="text-2xl font-bold">Mi cuenta</h1>
-        <p className="text-slate-600">{s.user.name} · {s.user.email}</p>
+        <p className="text-slate-600">{s.user.name} · Doc. {s.user.documentNumber} · {s.user.email}</p>
       </div>
 
       <Card>

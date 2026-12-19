@@ -11,7 +11,7 @@ export default async function LoginPage() {
   return (
     <AuthShell title="Iniciar sesión" subtitle="Mesa de ayuda IT">
       <ActionForm action={loginAction}>
-        <Field label="Correo" name="email" type="email" autoComplete="username" required maxLength={254} autoFocus />
+        <Field label="Número de documento" name="document" autoComplete="username" required maxLength={40} autoFocus hint="Sin puntos ni espacios." />
         <Field label="Contraseña" name="password" type="password" autoComplete="current-password" required maxLength={128} />
         <SubmitButton className="w-full">Continuar</SubmitButton>
       </ActionForm>
