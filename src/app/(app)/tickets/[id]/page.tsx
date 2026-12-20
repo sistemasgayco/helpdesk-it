@@ -1,12 +1,15 @@
 import Link from "next/link";
 import { notFound } from "next/navigation";
 import { db } from "@/lib/db";
-import { findVisibleTicket, listStaff, requireTicketViewer } from "@/lib/tickets/access";
-import { addCommentAction, requesterDecisionAction, takeTicketAction, updateTicketAction } from "@/lib/tickets/actions";
+import { findVisibleTicket, listCategoryTree, listStaff, requireTicketViewer } from "@/lib/tickets/access";
+import { getBusinessHours, slaView } from "@/lib/sla/sla";
+import { formatMinutes } from "@/lib/sla/calendar";
+import { CategorySelect } from "../category-select";
+import { addCommentAction, addWatcherAction, removeWatcherAction, requesterDecisionAction, takeTicketAction, updateTicketAction } from "@/lib/tickets/actions";
 import { PRIORITIES, PRIORITY_LABEL, STATUSES, STATUS_LABEL, parsePriority, parseStatus } from "@/lib/tickets/labels";
 import { ActionForm, SubmitButton } from "@/components/action-form";
 import { Button, Card, Select } from "@/components/ui";
-import { PriorityBadge, StatusBadge } from "../badges";
+import { PriorityBadge, SlaBadge, StatusBadge } from "../badges";
 
 export const metadata = { title: "Ticket · Helpdesk IT" };
 
@@ -20,6 +23,7 @@ function eventText(type: string, from: string | null, to: string | null): string
     case "PRIORIDAD": return `cambió la prioridad de «${label(from)}» a «${label(to)}»`;
     case "ASIGNACION": return to ? `asignó el ticket a ${to}` : "dejó el ticket sin asignar";
     case "CATEGORIA": return to ? `cambió la categoría a «${to}»` : "quitó la categoría";
+    case "OBSERVADOR": return to ? `agregó a ${to} como observador` : `quitó a ${from} de los observadores`;
     default: return type;
   }
 }
@@ -33,7 +37,8 @@ export default async function TicketPage(props: PageProps<"/tickets/[id]">) {
   const ticket = await findVisibleTicket(v.user, id);
   if (!ticket) notFound();
 
-  const [comments, events, staffList, categories] = await Promise.all([
+  const canManageWatchers = v.staff || ticket.requesterId === v.user.id;
+  const [comments, events, staffList, categories, watchers, hours] = await Promise.all([
     db.ticketComment.findMany({
       // Las notas internas nunca salen del servidor hacia un usuario final.
       where: { ticketId: ticket.id, ...(v.staff ? {} : { internal: false }) },
@@ -42,8 +47,24 @@ export default async function TicketPage(props: PageProps<"/tickets/[id]">) {
     }),
     db.ticketEvent.findMany({ where: { ticketId: ticket.id }, orderBy: { createdAt: "asc" }, include: { actor: { select: { name: true } } } }),
     v.staff ? listStaff() : Promise.resolve([]),
-    v.staff ? db.ticketCategory.findMany({ where: { companyId: ticket.companyId }, orderBy: { name: "asc" } }) : Promise.resolve([]),
+    v.staff ? listCategoryTree() : Promise.resolve([]),
+    db.ticketWatcher.findMany({ where: { ticketId: ticket.id }, include: { user: { select: { id: true, name: true } } }, orderBy: { createdAt: "asc" } }),
+    getBusinessHours(),
   ]);
+  const sla = slaView(ticket, hours);
+  // Personas que se pueden agregar como observadores: TI y usuarios de la empresa del ticket.
+  const watcherCandidates = canManageWatchers
+    ? await db.user.findMany({
+        where: {
+          active: true,
+          id: { notIn: [ticket.requesterId, ...watchers.map((w) => w.userId)] },
+          OR: [{ role: { in: ["TECNICO", "ADMINISTRADOR"] } }, { memberships: { some: { companyId: ticket.companyId } } }],
+        },
+        select: { id: true, name: true, role: true },
+        orderBy: { name: "asc" },
+      })
+    : [];
+  const categoryName = ticket.category ? (ticket.category.parent ? `${ticket.category.parent.name} › ${ticket.category.name}` : ticket.category.name) : null;
 
   const timeline = [
     ...comments.map((c) => ({ kind: "comment" as const, at: c.createdAt, c })),
@@ -140,9 +161,57 @@ export default async function TicketPage(props: PageProps<"/tickets/[id]">) {
             <div><dt className="text-xs uppercase text-slate-500">Solicitante</dt><dd>{ticket.requester.name}</dd>
               {v.staff && <dd className="text-xs text-slate-500">Doc. {ticket.requester.documentNumber} · {ticket.requester.email}</dd>}</div>
             <div><dt className="text-xs uppercase text-slate-500">Asignado a</dt><dd>{ticket.assignee?.name ?? "Sin asignar"}</dd></div>
-            <div><dt className="text-xs uppercase text-slate-500">Categoría</dt><dd>{ticket.category?.name ?? "Sin categoría"}</dd></div>
+            <div><dt className="text-xs uppercase text-slate-500">Categoría</dt><dd>{categoryName ?? "Sin categoría"}</dd></div>
             {ticket.resolvedAt && <div><dt className="text-xs uppercase text-slate-500">Resuelto</dt><dd>{fmt.format(ticket.resolvedAt)}</dd></div>}
           </dl>
+        </Card>
+
+        <Card>
+          <h2 className="font-semibold">Tiempo de solución (ANS)</h2>
+          {sla.kind === "none" ? (
+            <p className="mt-2 text-sm text-slate-600">Este ticket no tiene ANS: asígnele una categoría con tiempo definido.</p>
+          ) : (
+            <dl className="mt-3 space-y-2 text-sm">
+              <div className="flex items-center justify-between gap-2"><dt className="text-slate-500">Estado</dt><dd><SlaBadge sla={sla} /></dd></div>
+              <div className="flex justify-between gap-2"><dt className="text-slate-500">Meta</dt><dd>{formatMinutes(ticket.slaMinutes ?? 0)} hábiles</dd></div>
+              <div className="flex justify-between gap-2"><dt className="text-slate-500">Consumido</dt><dd>{formatMinutes(sla.kind === "running" ? (ticket.slaMinutes ?? 0) - (sla.overdue ? -sla.remaining : sla.remaining) : sla.elapsed)}</dd></div>
+              {sla.kind === "running" && <div className="flex justify-between gap-2"><dt className="text-slate-500">Vence</dt><dd>{fmt.format(sla.dueAt)}</dd></div>}
+              {ticket.firstResponseAt && <div className="flex justify-between gap-2"><dt className="text-slate-500">Primera respuesta</dt><dd>{fmt.format(ticket.firstResponseAt)}</dd></div>}
+            </dl>
+          )}
+          <p className="mt-3 text-xs text-slate-500">Se cuenta en horario hábil y se pausa mientras el ticket espera respuesta del usuario.</p>
+        </Card>
+
+        <Card>
+          <h2 className="font-semibold">Observadores</h2>
+          {watchers.length === 0 && <p className="mt-2 text-sm text-slate-500">Nadie más sigue este ticket.</p>}
+          <ul className="mt-2 space-y-1 text-sm">
+            {watchers.map((w) => (
+              <li key={w.userId}>
+                <ActionForm action={removeWatcherAction} className="flex items-center justify-between gap-2">
+                  <input type="hidden" name="ticketId" value={ticket.id} />
+                  <input type="hidden" name="userId" value={w.userId} />
+                  <span>{w.user.name}</span>
+                  {(canManageWatchers || w.userId === v.user.id) && (
+                    <button type="submit" className="text-xs text-red-700 hover:underline">{w.userId === v.user.id ? "dejar de seguir" : "quitar"}</button>
+                  )}
+                </ActionForm>
+              </li>
+            ))}
+          </ul>
+          {canManageWatchers && !closed && watcherCandidates.length > 0 && (
+            <ActionForm action={addWatcherAction} className="mt-3 flex gap-2">
+              <input type="hidden" name="ticketId" value={ticket.id} />
+              <div className="min-w-0 flex-1">
+                <Select name="userId" aria-label="Agregar observador" required defaultValue="">
+                  <option value="" disabled>Agregar observador…</option>
+                  {watcherCandidates.map((u) => <option key={u.id} value={u.id}>{u.name}{u.role !== "USUARIO" ? " (TI)" : ""}</option>)}
+                </Select>
+              </div>
+              <SubmitButton variant="secondary">Agregar</SubmitButton>
+            </ActionForm>
+          )}
+          <p className="mt-3 text-xs text-slate-500">Los observadores pueden ver el ticket y comentar.</p>
         </Card>
 
         {v.staff && (
@@ -166,10 +235,7 @@ export default async function TicketPage(props: PageProps<"/tickets/[id]">) {
                 <option value="">Sin asignar</option>
                 {staffList.map((s) => <option key={s.id} value={s.id}>{s.name}</option>)}
               </Select>
-              <Select label="Categoría" name="categoryId" defaultValue={ticket.categoryId ?? ""}>
-                <option value="">Sin categoría</option>
-                {categories.map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}
-              </Select>
+              <CategorySelect tree={categories} defaultValue={ticket.categoryId ?? ""} />
               <SubmitButton className="w-full" variant="secondary">Guardar cambios</SubmitButton>
             </ActionForm>
           </Card>

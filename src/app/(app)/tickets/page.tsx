@@ -4,7 +4,8 @@ import { requireTicketViewer, visibleTicketsWhere } from "@/lib/tickets/access";
 import { OPEN_STATUSES, PRIORITIES, PRIORITY_LABEL, STATUSES, STATUS_LABEL, parsePriority, parseStatus } from "@/lib/tickets/labels";
 import { Button, Card, Field, Select } from "@/components/ui";
 import type { Prisma } from "@/generated/prisma/client";
-import { PriorityBadge, StatusBadge } from "./badges";
+import { PriorityBadge, SlaBadge, StatusBadge } from "./badges";
+import { getBusinessHours, slaView } from "@/lib/sla/sla";
 
 export const metadata = { title: "Tickets · Helpdesk IT" };
 
@@ -38,13 +39,17 @@ export default async function TicketsPage(props: PageProps<"/tickets">) {
   if (prioridad) and.push({ priority: prioridad });
   if (asignacion === "mios") and.push({ assigneeId: v.user.id });
   if (asignacion === "sin") and.push({ assigneeId: null });
+  if (asignacion === "observo") and.push({ watchers: { some: { userId: v.user.id } } });
+  const ans = param(sp.ans);
+  if (ans === "vencidos") and.push({ status: { in: ["ABIERTO", "EN_PROGRESO"] }, slaDueAt: { lt: new Date() } });
+  if (ans === "incumplidos") and.push({ slaMet: false });
   if (q) {
     const n = Number(q.replace(/^#/, ""));
     and.push({ OR: [{ title: { contains: q, mode: "insensitive" } }, ...(Number.isInteger(n) && n > 0 ? [{ number: n }] : [])] });
   }
   const where: Prisma.TicketWhereInput = { AND: and };
 
-  const [total, tickets] = await Promise.all([
+  const [total, tickets, hours] = await Promise.all([
     db.ticket.count({ where }),
     db.ticket.findMany({
       where,
@@ -52,17 +57,19 @@ export default async function TicketsPage(props: PageProps<"/tickets">) {
       skip: (page - 1) * PAGE_SIZE,
       take: PAGE_SIZE,
       select: {
-        id: true, number: true, title: true, status: true, priority: true, updatedAt: true,
+        id: true, number: true, title: true, status: true, priority: true, updatedAt: true, requesterId: true,
+        slaMinutes: true, slaDueAt: true, slaElapsedMinutes: true, slaMet: true,
         company: { select: { name: true } },
         requester: { select: { name: true } },
         assignee: { select: { name: true } },
       },
     }),
+    getBusinessHours(),
   ]);
   const showCompany = v.staff && !empresa;
   const qs = (p: number) => {
     const u = new URLSearchParams();
-    for (const [k, val] of Object.entries({ estado, prioridad: prioridad ?? "", asignacion, empresa, q })) if (val) u.set(k, val);
+    for (const [k, val] of Object.entries({ estado, prioridad: prioridad ?? "", asignacion, empresa, ans, q })) if (val) u.set(k, val);
     u.set("pagina", String(p));
     return `/tickets?${u}`;
   };
@@ -107,9 +114,17 @@ export default async function TicketsPage(props: PageProps<"/tickets">) {
               <option value="">Todos</option>
               <option value="mios">Asignados a mí</option>
               <option value="sin">Sin asignar</option>
+              <option value="observo">Que observo</option>
             </Select>
           </div>
         )}
+        <div className="w-full sm:w-40">
+          <Select label="ANS" name="ans" defaultValue={ans}>
+            <option value="">Todos</option>
+            <option value="vencidos">Vencidos</option>
+            <option value="incumplidos">Incumplidos</option>
+          </Select>
+        </div>
         <div className="w-full sm:w-56"><Field label="Buscar" name="q" defaultValue={q} placeholder="Número o título" /></div>
         <Button type="submit" variant="secondary">Filtrar</Button>
       </form>
@@ -127,6 +142,7 @@ export default async function TicketsPage(props: PageProps<"/tickets">) {
                 {v.staff && <th className="px-4 py-3">Solicitante</th>}
                 <th className="px-4 py-3">Prioridad</th>
                 <th className="px-4 py-3">Estado</th>
+                <th className="px-4 py-3">ANS</th>
                 <th className="px-4 py-3">Asignado</th>
                 <th className="px-4 py-3">Actualizado</th>
               </tr>
@@ -135,11 +151,13 @@ export default async function TicketsPage(props: PageProps<"/tickets">) {
               {tickets.map((t) => (
                 <tr key={t.id} className="hover:bg-slate-50">
                   <td className="px-4 py-3 text-slate-500 max-md:hidden">{t.number}</td>
-                  <td data-label="Título" className="px-4 py-3"><Link href={`/tickets/${t.id}`} className="font-medium text-blue-700 hover:underline"><span className="text-slate-400 md:hidden">#{t.number} </span>{t.title}</Link></td>
+                  <td data-label="Título" className="px-4 py-3"><Link href={`/tickets/${t.id}`} className="font-medium text-blue-700 hover:underline"><span className="text-slate-400 md:hidden">#{t.number} </span>{t.title}</Link>
+                    {!v.staff && t.requesterId !== v.user.id && <span className="ml-2 rounded bg-slate-100 px-1.5 py-0.5 text-xs text-slate-600">Observador</span>}</td>
                   {showCompany && <td data-label="Empresa" className="px-4 py-3">{t.company.name}</td>}
                   {v.staff && <td data-label="Solicitante" className="px-4 py-3">{t.requester.name}</td>}
                   <td data-label="Prioridad" className="px-4 py-3"><PriorityBadge priority={t.priority} /></td>
                   <td data-label="Estado" className="px-4 py-3"><StatusBadge status={t.status} /></td>
+                  <td data-label="ANS" className="px-4 py-3"><SlaBadge sla={slaView(t, hours)} /></td>
                   <td data-label="Asignado" className="px-4 py-3 text-slate-600">{t.assignee?.name ?? "—"}</td>
                   <td data-label="Actualizado" className="whitespace-nowrap px-4 py-3 text-slate-500">{fmt.format(t.updatedAt)}</td>
                 </tr>

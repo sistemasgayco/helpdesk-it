@@ -10,7 +10,8 @@
     "db:migrate": "prisma migrate dev",
     "db:generate": "prisma generate",
     "postinstall": "prisma generate",
-    "admin:create": "node --disable-warning=MODULE_TYPELESS_PACKAGE_JSON scripts/create-admin.mts"
+    "admin:create": "node --disable-warning=MODULE_TYPELESS_PACKAGE_JSON scripts/create-admin.mts",
+    "seed:categorias": "node --disable-warning=MODULE_TYPELESS_PACKAGE_JSON scripts/seed-categories.mts"
   },
   "dependencies": {
     "@prisma/adapter-pg": "7.10.1",

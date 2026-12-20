@@ -8,6 +8,20 @@ import { isStaff, requireUser } from "@/lib/auth/dal";
 import type { FormState } from "@/lib/auth/actions";
 import type { TicketStatus } from "@/generated/prisma/client";
 import { findVisibleTicket, requireTicketViewer } from "./access";
+import { recomputeTicketSla, slaMinutesForCategory } from "@/lib/sla/sla";
+
+/** Categoría activa válida (categoría o subcategoría). */
+async function validCategory(categoryId: string | null) {
+  if (!categoryId) return true;
+  return !!(await db.ticketCategory.findFirst({ where: { id: categoryId, active: true, OR: [{ parentId: null }, { parent: { active: true } }] } }));
+}
+
+/** Nombre legible "Categoría › Subcategoría". */
+async function categoryLabel(categoryId: string | null) {
+  if (!categoryId) return null;
+  const c = await db.ticketCategory.findUnique({ where: { id: categoryId }, select: { name: true, parent: { select: { name: true } } } });
+  return c ? (c.parent ? `${c.parent.name} › ${c.name}` : c.name) : null;
+}
 import { parsePriority, parseStatus } from "./labels";
 
 function str(fd: FormData, name: string, max = 200): string {
@@ -47,9 +61,9 @@ export async function createTicketAction(_prev: FormState, fd: FormData): Promis
   if (title.length < 5) return { error: "Escriba un título de al menos 5 caracteres." };
   if (description.length < 10) return { error: "Describa el problema (mínimo 10 caracteres)." };
 
-  if (categoryId && !(await db.ticketCategory.findFirst({ where: { id: categoryId, companyId } }))) {
-    return { error: "Categoría no válida para esta empresa." };
-  }
+  if (!categoryId && (await db.ticketCategory.count({ where: { active: true } })) > 0) return { error: "Elija la categoría del ticket." };
+  if (!(await validCategory(categoryId))) return { error: "Categoría no válida." };
+  const slaMinutes = await slaMinutesForCategory(categoryId);
 
   // El personal de TI puede registrar el ticket a nombre de otra persona.
   let requesterId = v.user.id;
@@ -75,12 +89,13 @@ export async function createTicketAction(_prev: FormState, fd: FormData): Promis
       select: { ticketSeq: true },
     });
     const t = await tx.ticket.create({
-      data: { number: ticketSeq, companyId, title, description, priority, categoryId, requesterId },
+      data: { number: ticketSeq, companyId, title, description, priority, categoryId, requesterId, slaMinutes },
     });
     await tx.ticketEvent.create({ data: { ticketId: t.id, actorId: v.user.id, type: "CREADO", toValue: priority } });
     return t;
   });
 
+  await recomputeTicketSla(ticket.id);
   redirect(`/tickets/${ticket.id}`);
 }
 
@@ -99,12 +114,17 @@ export async function addCommentAction(_prev: FormState, fd: FormData): Promise<
 
   await db.$transaction(async (tx) => {
     await tx.ticketComment.create({ data: { ticketId: ticket.id, authorId: s.user.id, body, internal } });
+    // Primera respuesta de TI al solicitante (para los indicadores).
+    if (staff && !internal && !ticket.firstResponseAt && ticket.requesterId !== s.user.id) {
+      await tx.ticket.update({ where: { id: ticket.id }, data: { firstResponseAt: new Date() } });
+    }
     // Si el ticket esperaba respuesta del usuario y este responde, vuelve a "en progreso".
     if (!staff && ticket.status === "EN_ESPERA") {
       await tx.ticket.update({ where: { id: ticket.id }, data: { status: "EN_PROGRESO" } });
       await tx.ticketEvent.create({ data: { ticketId: ticket.id, actorId: s.user.id, type: "ESTADO", fromValue: "EN_ESPERA", toValue: "EN_PROGRESO" } });
     }
   });
+  if (!staff && ticket.status === "EN_ESPERA") await recomputeTicketSla(ticket.id);
   revalidatePath(`/tickets/${ticket.id}`);
   return { ok: internal ? "Nota interna agregada." : "Comentario agregado." };
 }
@@ -126,26 +146,33 @@ export async function updateTicketAction(_prev: FormState, fd: FormData): Promis
   if (assigneeId && !(await db.user.findFirst({ where: { id: assigneeId, active: true, role: { in: ["TECNICO", "ADMINISTRADOR"] } } }))) {
     return { error: "Solo se puede asignar a personal de TI activo." };
   }
-  if (categoryId && !(await db.ticketCategory.findFirst({ where: { id: categoryId, companyId: ticket.companyId } }))) {
-    return { error: "Categoría no válida para la empresa del ticket." };
-  }
+  if (categoryId !== ticket.categoryId && !(await validCategory(categoryId))) return { error: "Categoría no válida." };
 
   const events: { type: "ESTADO" | "PRIORIDAD" | "ASIGNACION" | "CATEGORIA"; fromValue: string | null; toValue: string | null }[] = [];
   if (status !== ticket.status) events.push({ type: "ESTADO", fromValue: ticket.status, toValue: status });
   if (priority !== ticket.priority) events.push({ type: "PRIORIDAD", fromValue: ticket.priority, toValue: priority });
   if (assigneeId !== ticket.assigneeId) events.push({ type: "ASIGNACION", fromValue: ticket.assignee?.name ?? null, toValue: assigneeId });
-  if (categoryId !== ticket.categoryId) events.push({ type: "CATEGORIA", fromValue: ticket.category?.name ?? null, toValue: categoryId });
+  if (categoryId !== ticket.categoryId) events.push({ type: "CATEGORIA", fromValue: await categoryLabel(ticket.categoryId), toValue: categoryId });
   if (events.length === 0) return { ok: "No hubo cambios." };
 
   // Guardar nombres legibles en el historial.
   const names = new Map<string, string>();
   if (assigneeId) names.set(assigneeId, (await db.user.findUnique({ where: { id: assigneeId }, select: { name: true } }))?.name ?? "");
-  if (categoryId) names.set(categoryId, (await db.ticketCategory.findUnique({ where: { id: categoryId }, select: { name: true } }))?.name ?? "");
+  if (categoryId) names.set(categoryId, (await categoryLabel(categoryId)) ?? "");
 
   await db.$transaction([
     db.ticket.update({
       where: { id: ticket.id },
-      data: { status, priority, assigneeId, categoryId, ...(status !== ticket.status ? statusDates(status) : {}) },
+      data: {
+        status,
+        priority,
+        assigneeId,
+        categoryId,
+        // Al cambiar la categoría cambia la meta de ANS.
+        ...(categoryId !== ticket.categoryId ? { slaMinutes: await slaMinutesForCategory(categoryId) } : {}),
+        ...(status !== ticket.status ? statusDates(status) : {}),
+        ...(status !== ticket.status && !ticket.firstResponseAt ? { firstResponseAt: new Date() } : {}),
+      },
     }),
     db.ticketEvent.createMany({
       data: events.map((e) => ({
@@ -157,6 +184,7 @@ export async function updateTicketAction(_prev: FormState, fd: FormData): Promis
       })),
     }),
   ]);
+  await recomputeTicketSla(ticket.id);
   revalidatePath(`/tickets/${ticket.id}`);
   return { ok: "Ticket actualizado." };
 }
@@ -169,12 +197,13 @@ export async function takeTicketAction(fd: FormData) {
   if (ticket.assigneeId !== s.user.id && ticket.status !== "CERRADO") {
     const newStatus = ticket.status === "ABIERTO" ? "EN_PROGRESO" : ticket.status;
     await db.$transaction([
-      db.ticket.update({ where: { id: ticket.id }, data: { assigneeId: s.user.id, status: newStatus } }),
+      db.ticket.update({ where: { id: ticket.id }, data: { assigneeId: s.user.id, status: newStatus, firstResponseAt: ticket.firstResponseAt ?? new Date() } }),
       db.ticketEvent.create({ data: { ticketId: ticket.id, actorId: s.user.id, type: "ASIGNACION", fromValue: ticket.assignee?.name ?? null, toValue: s.user.name } }),
       ...(newStatus !== ticket.status
         ? [db.ticketEvent.create({ data: { ticketId: ticket.id, actorId: s.user.id, type: "ESTADO", fromValue: ticket.status, toValue: newStatus } })]
         : []),
     ]);
+    await recomputeTicketSla(ticket.id);
   }
   redirect(`/tickets/${ticket.id}`);
 }
@@ -198,6 +227,60 @@ export async function requesterDecisionAction(_prev: FormState, fd: FormData): P
     db.ticketEvent.create({ data: { ticketId: ticket.id, actorId: s.user.id, type: "ESTADO", fromValue: ticket.status, toValue: to } }),
     ...(reason ? [db.ticketComment.create({ data: { ticketId: ticket.id, authorId: s.user.id, body: reason } })] : []),
   ]);
+  await recomputeTicketSla(ticket.id);
   revalidatePath(`/tickets/${ticket.id}`);
   return { ok: to === "CERRADO" ? "Gracias. El ticket quedó cerrado." : "El ticket se reabrió." };
+}
+
+// --- Observadores ------------------------------------------------------------------
+
+export async function addWatcherAction(_prev: FormState, fd: FormData): Promise<FormState> {
+  const s = await requireUser();
+  const ticket = await findVisibleTicket(s.user, str(fd, "ticketId", 40));
+  if (!ticket) return { error: "Ticket no encontrado." };
+  // Pueden agregar observadores el personal de TI y el solicitante.
+  if (!isStaff(s.user.role) && ticket.requesterId !== s.user.id) return { error: "Solo TI o el solicitante pueden agregar observadores." };
+
+  const userId = str(fd, "userId", 40);
+  if (userId === ticket.requesterId) return { error: "El solicitante ya sigue el ticket." };
+  // El observador debe poder ver la empresa del ticket: personal de TI o usuario de esa empresa.
+  const candidate = await db.user.findFirst({
+    where: {
+      id: userId,
+      active: true,
+      OR: [{ role: { in: ["TECNICO", "ADMINISTRADOR"] } }, { memberships: { some: { companyId: ticket.companyId } } }],
+    },
+    select: { id: true, name: true },
+  });
+  if (!candidate) return { error: "Esa persona no puede ver tickets de esta empresa." };
+
+  const exists = await db.ticketWatcher.findUnique({ where: { ticketId_userId: { ticketId: ticket.id, userId } } });
+  if (exists) return { error: "Ya es observador." };
+  await db.$transaction([
+    db.ticketWatcher.create({ data: { ticketId: ticket.id, userId, addedById: s.user.id } }),
+    db.ticketEvent.create({ data: { ticketId: ticket.id, actorId: s.user.id, type: "OBSERVADOR", toValue: candidate.name } }),
+  ]);
+  revalidatePath(`/tickets/${ticket.id}`);
+  return { ok: `${candidate.name} ahora observa el ticket.` };
+}
+
+export async function removeWatcherAction(_prev: FormState, fd: FormData): Promise<FormState> {
+  const s = await requireUser();
+  const ticket = await findVisibleTicket(s.user, str(fd, "ticketId", 40));
+  if (!ticket) return { error: "Ticket no encontrado." };
+  const userId = str(fd, "userId", 40);
+  // TI, el solicitante o el propio observador pueden quitarlo.
+  if (!isStaff(s.user.role) && ticket.requesterId !== s.user.id && userId !== s.user.id) return { error: "No tiene permiso." };
+  const w = await db.ticketWatcher.findUnique({
+    where: { ticketId_userId: { ticketId: ticket.id, userId } },
+    include: { user: { select: { name: true } } },
+  });
+  if (!w) return { error: "No es observador." };
+  await db.$transaction([
+    db.ticketWatcher.delete({ where: { ticketId_userId: { ticketId: ticket.id, userId } } }),
+    db.ticketEvent.create({ data: { ticketId: ticket.id, actorId: s.user.id, type: "OBSERVADOR", fromValue: w.user.name } }),
+  ]);
+  if (userId === s.user.id && !isStaff(s.user.role) && ticket.requesterId !== s.user.id) redirect("/tickets");
+  revalidatePath(`/tickets/${ticket.id}`);
+  return { ok: "Observador quitado." };
 }

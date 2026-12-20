@@ -9,6 +9,8 @@ import { generateTempPassword, hashPassword, normalizeDocument } from "@/lib/aut
 import { revokeUserSessions } from "@/lib/auth/session";
 import type { FormState } from "@/lib/auth/actions";
 import type { Role } from "@/generated/prisma/client";
+import { saveBusinessHours } from "@/lib/sla/sla";
+import { WEEKDAY_LABEL, type DaySchedule } from "@/lib/sla/calendar";
 
 const ROLES: Role[] = ["USUARIO", "TECNICO", "ADMINISTRADOR"];
 const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
@@ -214,29 +216,85 @@ export async function updateUserAction(_prev: FormState, fd: FormData): Promise<
   return done(docChanged ? `Datos guardados. Ahora inicia sesión con el documento ${documentNumber}.` : "Datos guardados.");
 }
 
-// --- Categorías de tickets (por empresa) -------------------------------------------
+// --- Categorías y subcategorías de TI (comunes a todas las empresas) ----------------
+
+function parseHours(v: string): number | null | "invalid" {
+  if (!v) return null;
+  const n = Number(v);
+  return Number.isInteger(n) && n > 0 && n <= 2000 ? n : "invalid";
+}
 
 export async function createCategoryAction(_prev: FormState, fd: FormData): Promise<FormState> {
   const admin = await requireAdmin();
-  const [companyId] = await activeCompanyIds([str(fd, "companyId", 40)]);
   const name = str(fd, "name", 80);
-  if (!companyId) return { error: "Elija una empresa activa." };
-  if (name.length < 2) return { error: "Escriba el nombre de la categoría." };
-  if (await db.ticketCategory.findUnique({ where: { companyId_name: { companyId, name } } })) return { error: "Esa categoría ya existe en la empresa." };
-  await db.ticketCategory.create({ data: { companyId, name } });
-  await audit({ action: "category.created", actorId: admin.userId, companyId, detail: { name } });
+  const parentId = str(fd, "parentId", 40) || null;
+  const slaHours = parseHours(str(fd, "slaHours", 6));
+  if (name.length < 2) return { error: "Escriba el nombre." };
+  if (slaHours === "invalid") return { error: "El ANS debe ser un número entero de horas (1 a 2000)." };
+  if (!parentId && !slaHours) return { error: "Indique el ANS en horas hábiles para la categoría." };
+  if (parentId) {
+    const parent = await db.ticketCategory.findUnique({ where: { id: parentId }, select: { parentId: true } });
+    if (!parent || parent.parentId) return { error: "Categoría principal no válida." };
+  }
+  if (await db.ticketCategory.findFirst({ where: { parentId, name: { equals: name, mode: "insensitive" } } })) {
+    return { error: "Ya existe con ese nombre." };
+  }
+  const c = await db.ticketCategory.create({ data: { name, parentId, slaHours } });
+  await audit({ action: "category.created", actorId: admin.userId, targetId: c.id, detail: { name, parentId, slaHours } });
   revalidatePath("/admin/categorias");
-  return { ok: `Categoría «${name}» creada.` };
+  return { ok: `«${name}» creada.` };
+}
+
+export async function updateCategoryAction(_prev: FormState, fd: FormData): Promise<FormState> {
+  const admin = await requireAdmin();
+  const id = str(fd, "categoryId", 40);
+  const name = str(fd, "name", 80);
+  const slaHours = parseHours(str(fd, "slaHours", 6));
+  const active = fd.get("active") === "on";
+  const c = await db.ticketCategory.findUnique({ where: { id } });
+  if (!c) return { error: "No encontrada." };
+  if (name.length < 2) return { error: "Escriba el nombre." };
+  if (slaHours === "invalid") return { error: "El ANS debe ser un número entero de horas (1 a 2000)." };
+  if (!c.parentId && !slaHours) return { error: "La categoría principal necesita un ANS." };
+  if (await db.ticketCategory.findFirst({ where: { parentId: c.parentId, id: { not: id }, name: { equals: name, mode: "insensitive" } } })) {
+    return { error: "Ya existe otra con ese nombre." };
+  }
+  await db.ticketCategory.update({ where: { id }, data: { name, slaHours, active } });
+  await audit({ action: "category.updated", actorId: admin.userId, targetId: id, detail: { name, slaHours, active } });
+  revalidatePath("/admin/categorias");
+  return { ok: "Guardado. El nuevo ANS aplica a los tickets que se creen o recategoricen desde ahora." };
 }
 
 export async function deleteCategoryAction(_prev: FormState, fd: FormData): Promise<FormState> {
   const admin = await requireAdmin();
-  const categoryId = str(fd, "categoryId", 40);
-  const cat = await db.ticketCategory.findUnique({ where: { id: categoryId }, include: { _count: { select: { tickets: true } } } });
-  if (!cat) return { error: "Categoría no encontrada." };
-  if (cat._count.tickets > 0) return { error: `No se puede borrar: tiene ${cat._count.tickets} tickets.` };
-  await db.ticketCategory.delete({ where: { id: categoryId } });
-  await audit({ action: "category.deleted", actorId: admin.userId, companyId: cat.companyId, detail: { name: cat.name } });
+  const id = str(fd, "categoryId", 40);
+  const c = await db.ticketCategory.findUnique({ where: { id }, include: { _count: { select: { tickets: true, children: true } } } });
+  if (!c) return { error: "No encontrada." };
+  if (c._count.children > 0) return { error: "Primero borre o mueva sus subcategorías." };
+  if (c._count.tickets > 0) return { error: `Tiene ${c._count.tickets} tickets: desactívela en lugar de borrarla.` };
+  await db.ticketCategory.delete({ where: { id } });
+  await audit({ action: "category.deleted", actorId: admin.userId, targetId: id, detail: { name: c.name } });
   revalidatePath("/admin/categorias");
-  return { ok: "Categoría borrada." };
+  return { ok: "Borrada." };
+}
+
+// --- Horario de atención (para el cálculo del ANS) ----------------------------------
+
+export async function saveBusinessHoursAction(_prev: FormState, fd: FormData): Promise<FormState> {
+  const admin = await requireAdmin();
+  const time = /^([01]\d|2[0-3]):[0-5]\d$/;
+  const days: DaySchedule[] = [];
+  for (let d = 0; d < 7; d++) {
+    if (fd.get(`on${d}`) !== "on") { days.push(null); continue; }
+    const start = str(fd, `start${d}`, 5), end = str(fd, `end${d}`, 5);
+    if (!time.test(start) || !time.test(end) || end <= start) return { error: `Revise el horario de ${WEEKDAY_LABEL[d]}.` };
+    days.push({ start, end });
+  }
+  if (days.every((d) => d === null)) return { error: "Debe haber al menos un día hábil." };
+  const extraHolidays = [...new Set(str(fd, "extraHolidays", 5000).split(/[\s,;]+/).filter(Boolean))];
+  if (extraHolidays.some((h) => !/^\d{4}-\d{2}-\d{2}$/.test(h) || isNaN(Date.parse(h)))) return { error: "Las fechas adicionales deben tener formato AAAA-MM-DD." };
+  await saveBusinessHours({ days, colombiaHolidays: fd.get("colombiaHolidays") === "on", extraHolidays: extraHolidays.sort() });
+  await audit({ action: "settings.business_hours", actorId: admin.userId });
+  revalidatePath("/admin/horario");
+  return { ok: "Horario guardado. Se usa en los cálculos de ANS desde ahora." };
 }

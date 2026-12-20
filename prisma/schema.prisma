@@ -57,7 +57,6 @@ model Company {
 
   memberships      Membership[]
   tickets          Ticket[]
-  categories       TicketCategory[]
   assets           Asset[]
   purchaseRequests PurchaseRequest[]
 }
@@ -87,6 +86,8 @@ model User {
   sessions      Session[]
   recoveryCodes MfaRecoveryCode[]
   ticketEvents  TicketEvent[]
+  watching      TicketWatcher[] @relation("TicketWatcher")
+  watchersAdded TicketWatcher[] @relation("TicketWatcherAddedBy")
 
   memberships       Membership[]
   ticketsRequested  Ticket[]          @relation("TicketRequester")
@@ -109,14 +110,29 @@ model Membership {
   @@unique([userId, companyId])
 }
 
+// Categorías de TI, comunes a todas las empresas. Dos niveles:
+// categoría (parentId = null) y subcategoría (parentId = categoría).
+// slaHours: ANS de solución en horas hábiles. Si la subcategoría no lo
+// define, hereda el de su categoría.
 model TicketCategory {
-  id        String   @id @default(cuid())
-  companyId String
+  id        String           @id @default(cuid())
   name      String
-  company   Company  @relation(fields: [companyId], references: [id], onDelete: Cascade)
+  parentId  String?
+  slaHours  Int?
+  active    Boolean          @default(true)
+  createdAt DateTime         @default(now())
+  parent    TicketCategory?  @relation("CategoryTree", fields: [parentId], references: [id], onDelete: Restrict)
+  children  TicketCategory[] @relation("CategoryTree")
   tickets   Ticket[]
 
-  @@unique([companyId, name])
+  @@index([parentId])
+}
+
+// Ajustes generales de la plataforma (por ejemplo, el horario de atención).
+model Setting {
+  key       String   @id
+  value     Json
+  updatedAt DateTime @updatedAt
 }
 
 model Ticket {
@@ -136,6 +152,13 @@ model Ticket {
   resolvedAt  DateTime?
   closedAt    DateTime?
 
+  // ANS (acuerdo de nivel de servicio), en minutos hábiles.
+  slaMinutes        Int? // meta de solución tomada de la categoría
+  slaElapsedMinutes Int? // minutos hábiles consumidos (sin contar "en espera del usuario")
+  slaDueAt          DateTime? // vencimiento estimado mientras el reloj corre
+  slaMet            Boolean? // al resolver: ¿se cumplió el ANS?
+  firstResponseAt   DateTime? // primera respuesta o toma por parte de TI
+
   company   Company         @relation(fields: [companyId], references: [id], onDelete: Cascade)
   category  TicketCategory? @relation(fields: [categoryId], references: [id])
   requester User            @relation("TicketRequester", fields: [requesterId], references: [id])
@@ -143,11 +166,27 @@ model Ticket {
   asset     Asset?          @relation(fields: [assetId], references: [id])
   comments  TicketComment[]
   events    TicketEvent[]
+  watchers  TicketWatcher[]
 
   @@unique([companyId, number])
   @@index([companyId, status])
   @@index([requesterId, status])
   @@index([assigneeId, status])
+  @@index([slaDueAt])
+}
+
+// Observadores: personas que siguen un ticket sin ser el solicitante.
+model TicketWatcher {
+  ticketId  String
+  userId    String
+  addedById String
+  createdAt DateTime @default(now())
+  ticket    Ticket   @relation(fields: [ticketId], references: [id], onDelete: Cascade)
+  user      User     @relation("TicketWatcher", fields: [userId], references: [id], onDelete: Cascade)
+  addedBy   User     @relation("TicketWatcherAddedBy", fields: [addedById], references: [id])
+
+  @@id([ticketId, userId])
+  @@index([userId])
 }
 
 enum TicketEventType {
@@ -156,6 +195,7 @@ enum TicketEventType {
   PRIORIDAD
   ASIGNACION
   CATEGORIA
+  OBSERVADOR
 }
 
 // Historial de cambios de un ticket (quién cambió qué y cuándo).

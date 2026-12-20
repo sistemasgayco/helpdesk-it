@@ -28,7 +28,9 @@ export type AuditAction =
   | "user.activated"
   | "user.updated"
   | "category.created"
-  | "category.deleted";
+  | "category.deleted"
+  | "category.updated"
+  | "settings.business_hours";
 
 export async function audit(entry: {
   action: AuditAction;

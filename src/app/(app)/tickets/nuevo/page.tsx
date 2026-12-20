@@ -1,7 +1,8 @@
 import Link from "next/link";
 import { redirect } from "next/navigation";
 import { db } from "@/lib/db";
-import { listRequesters, requireTicketViewer } from "@/lib/tickets/access";
+import { listCategoryTree, listRequesters, requireTicketViewer } from "@/lib/tickets/access";
+import { CategorySelect } from "../category-select";
 import { createTicketAction } from "@/lib/tickets/actions";
 import { PRIORITIES, PRIORITY_LABEL } from "@/lib/tickets/labels";
 import { ActionForm, SubmitButton } from "@/components/action-form";
@@ -37,7 +38,7 @@ export default async function NewTicketPage(props: PageProps<"/tickets/nuevo">) 
   }
 
   const [categories, requesters] = await Promise.all([
-    db.ticketCategory.findMany({ where: { companyId: company!.id }, orderBy: { name: "asc" } }),
+    listCategoryTree(),
     v.staff ? listRequesters(company!.id) : Promise.resolve([]),
   ]);
 
@@ -77,10 +78,7 @@ export default async function NewTicketPage(props: PageProps<"/tickets/nuevo">) 
             <Select label="Prioridad" name="priority" defaultValue="MEDIA">
               {PRIORITIES.map((p) => <option key={p} value={p}>{PRIORITY_LABEL[p]}</option>)}
             </Select>
-            <Select label="Categoría" name="categoryId" defaultValue="">
-              <option value="">Sin categoría</option>
-              {categories.map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}
-            </Select>
+            <CategorySelect tree={categories} required={categories.length > 0} />
           </div>
           <SubmitButton>Crear ticket</SubmitButton>
         </ActionForm>

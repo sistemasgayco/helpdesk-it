@@ -1,7 +1,7 @@
 import "server-only";
 // Reglas de acceso a tickets. Toda lectura o cambio de un ticket pasa por aquí.
 //  - Personal de TI (TECNICO / ADMINISTRADOR): cualquier ticket de cualquier empresa activa.
-//  - USUARIO: solo los tickets que él creó, en empresas a las que pertenece.
+//  - USUARIO: los tickets que él creó o en los que es observador, en empresas a las que pertenece.
 import { redirect } from "next/navigation";
 import { db } from "@/lib/db";
 import { getCompanyContext, isStaff, requireUser } from "@/lib/auth/dal";
@@ -20,7 +20,10 @@ export async function requireTicketViewer() {
 /** Filtro base: qué tickets puede ver este usuario. */
 export function visibleTicketsWhere(user: Viewer): Prisma.TicketWhereInput {
   if (isStaff(user.role)) return { company: { active: true } };
-  return { requesterId: user.id, company: { active: true, memberships: { some: { userId: user.id } } } };
+  return {
+    OR: [{ requesterId: user.id }, { watchers: { some: { userId: user.id } } }],
+    company: { active: true, memberships: { some: { userId: user.id } } },
+  };
 }
 
 /** Carga un ticket solo si el usuario puede verlo; si no, null (sin revelar si existe). */
@@ -30,7 +33,7 @@ export async function findVisibleTicket(user: Viewer, ticketId: string) {
     where: { id: ticketId, ...visibleTicketsWhere(user) },
     include: {
       company: { select: { id: true, name: true } },
-      category: { select: { id: true, name: true } },
+      category: { select: { id: true, name: true, parent: { select: { name: true } } } },
       requester: { select: { id: true, name: true, documentNumber: true, email: true } },
       assignee: { select: { id: true, name: true } },
     },
@@ -55,5 +58,19 @@ export function listRequesters(companyId: string) {
     },
     select: { id: true, name: true, documentNumber: true },
     orderBy: { name: "asc" },
+  });
+}
+
+/** Categorías activas con sus subcategorías y ANS, para los selectores. */
+export function listCategoryTree() {
+  return db.ticketCategory.findMany({
+    where: { parentId: null, active: true },
+    orderBy: { name: "asc" },
+    select: {
+      id: true,
+      name: true,
+      slaHours: true,
+      children: { where: { active: true }, orderBy: { name: "asc" }, select: { id: true, name: true, slaHours: true } },
+    },
   });
 }

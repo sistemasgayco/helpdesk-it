@@ -23,7 +23,7 @@ export default async function PanelPage(props: PageProps<"/panel">) {
     ? [
         { label: "Sin asignar", value: await count({ ...open, assigneeId: null }), href: "/tickets?asignacion=sin" },
         { label: "Asignados a mí", value: await count({ ...open, assigneeId: user.id }), href: "/tickets?asignacion=mios" },
-        { label: "Críticos abiertos", value: await count({ ...open, priority: "CRITICA" }), href: "/tickets?prioridad=CRITICA" },
+        { label: "ANS vencidos", value: await count({ ...base, status: { in: ["ABIERTO", "EN_PROGRESO"] }, slaDueAt: { lt: new Date() } }), href: "/tickets?ans=vencidos" },
         { label: "Abiertos en total", value: await count(open), href: "/tickets" },
       ]
     : [
