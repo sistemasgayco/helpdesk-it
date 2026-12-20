@@ -38,7 +38,8 @@ export default async function UsersPage(props: PageProps<"/admin/usuarios">) {
       take: 300,
       select: {
         id: true, name: true, documentNumber: true, email: true, role: true, active: true,
-        mfaEnabled: true, mustChangePassword: true, lastLoginAt: true,
+        mfaEnabled: true, mustChangePassword: true, lastLoginAt: true, jobTitle: true, canApprovePurchases: true,
+        _count: { select: { assets: true } },
         memberships: { select: { company: { select: { id: true, name: true } } }, orderBy: { company: { name: "asc" } } },
       },
     }),
@@ -56,14 +57,18 @@ export default async function UsersPage(props: PageProps<"/admin/usuarios">) {
       <Card>
         <h2 className="mb-4 font-semibold">Crear usuario</h2>
         <ActionForm action={createUserAction}>
-          <div className="grid gap-4 md:grid-cols-4">
+          <div className="grid gap-4 md:grid-cols-3 xl:grid-cols-5">
             <Field label="Número de documento" name="document" required maxLength={40} />
             <Field label="Nombre completo" name="name" required maxLength={120} />
             <Field label="Correo de contacto" name="email" type="email" required maxLength={254} />
+            <Field label="Cargo" name="jobTitle" maxLength={120} placeholder="Ej.: Auxiliar contable" />
             <Select label="Rol" name="role" defaultValue="USUARIO">
               {ROLES.map((r) => <option key={r} value={r}>{ROLE_LABEL[r]}</option>)}
             </Select>
           </div>
+          <label className="flex items-center gap-2 text-sm">
+            <input type="checkbox" name="canApprovePurchases" className="size-4" /> Gerencia: puede aprobar compras y repuestos
+          </label>
           <fieldset>
             <legend className="text-sm font-medium text-slate-700">Empresas (solo para el rol Usuario)</legend>
             <div className="mt-2 flex flex-wrap gap-x-5 gap-y-2">
@@ -116,6 +121,8 @@ export default async function UsersPage(props: PageProps<"/admin/usuarios">) {
                     <p className="font-medium">{u.name}{self && " (usted)"}</p>
                     <p className="text-slate-500">Doc. {u.documentNumber}</p>
                     <p className="text-slate-500">{u.email}</p>
+                    {u.jobTitle && <p className="text-slate-500">Cargo: {u.jobTitle}</p>}
+                    {u._count.assets > 0 && <a href={`/inventario?persona=${u.id}`} className="text-xs text-blue-700 hover:underline">{u._count.assets} elemento(s) asignado(s)</a>}
                     <p className="text-xs text-slate-400">Último acceso: {u.lastLoginAt ? fmt.format(u.lastLoginAt) : "nunca"}</p>
                     <details className="mt-2">
                       <summary className="cursor-pointer text-xs text-blue-700">Editar datos</summary>
@@ -124,6 +131,10 @@ export default async function UsersPage(props: PageProps<"/admin/usuarios">) {
                         <Field label="Documento" name="document" defaultValue={u.documentNumber} required maxLength={40} />
                         <Field label="Nombre" name="name" defaultValue={u.name} required maxLength={120} />
                         <Field label="Correo" name="email" type="email" defaultValue={u.email} required maxLength={254} />
+                        <Field label="Cargo" name="jobTitle" defaultValue={u.jobTitle ?? ""} maxLength={120} />
+                        <label className="flex items-center gap-2 text-sm">
+                          <input type="checkbox" name="canApprovePurchases" defaultChecked={u.canApprovePurchases} className="size-4" /> Gerencia: aprueba compras
+                        </label>
                         <SubmitButton variant="secondary">Guardar datos</SubmitButton>
                       </ActionForm>
                     </details>
@@ -168,6 +179,7 @@ export default async function UsersPage(props: PageProps<"/admin/usuarios">) {
                   <td data-label="Seguridad" className="space-x-1 space-y-1 px-4 py-3">
                     <Badge>{u.mfaEnabled ? "MFA activo" : "MFA pendiente"}</Badge>
                     {u.mustChangePassword && <Badge>Contraseña temporal</Badge>}
+                    {u.canApprovePurchases && <Badge>Aprueba compras</Badge>}
                     {!u.active && <Badge>Desactivado</Badge>}
                   </td>
                   <td data-label="Acciones" className="px-4 py-3">

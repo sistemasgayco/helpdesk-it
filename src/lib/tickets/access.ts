@@ -36,7 +36,18 @@ export async function findVisibleTicket(user: Viewer, ticketId: string) {
       category: { select: { id: true, name: true, parent: { select: { name: true } } } },
       requester: { select: { id: true, name: true, documentNumber: true, email: true } },
       assignee: { select: { id: true, name: true } },
+      group: { select: { id: true, name: true } },
+      asset: { select: { id: true, assetTag: true, type: true, brand: true, model: true, serialNumber: true } },
     },
+  });
+}
+
+/** Elementos que se pueden escoger en un ticket de esta empresa. */
+export function listTicketAssets(companyId: string, holderId?: string) {
+  return db.asset.findMany({
+    where: { companyId, status: { not: "DADO_DE_BAJA" }, ...(holderId ? { assignedToId: holderId } : {}) },
+    select: { id: true, assetTag: true, type: true, brand: true, model: true, assignedTo: { select: { id: true, name: true } } },
+    orderBy: [{ assignedTo: { name: "asc" } }, { type: "asc" }, { assetTag: "asc" }],
   });
 }
 

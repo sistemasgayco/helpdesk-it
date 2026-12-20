@@ -13,6 +13,9 @@ export default async function AppLayout({ children }: LayoutProps<"/">) {
   const nav = [
     { href: "/panel", label: "Panel", show: staff || !!ctx },
     { href: "/tickets", label: staff ? "Tickets" : "Mis tickets", show: staff || !!ctx },
+    { href: "/inventario", label: "Inventario", show: staff },
+    { href: "/mis-elementos", label: "Mis elementos", show: !staff },
+    { href: "/compras", label: "Compras", show: staff || s.user.canApprovePurchases },
     { href: "/admin", label: "Administración", show: isAdmin },
     { href: "/cuenta", label: "Mi cuenta", show: true },
   ].filter((n) => n.show);
@@ -30,7 +33,7 @@ export default async function AppLayout({ children }: LayoutProps<"/">) {
 
   const logout = (
     <form action={logoutAction}>
-      <Button type="submit" variant="secondary" className="w-full md:w-auto">Salir</Button>
+      <Button type="submit" variant="secondary" className="w-full lg:w-auto">Salir</Button>
     </form>
   );
 
@@ -40,22 +43,22 @@ export default async function AppLayout({ children }: LayoutProps<"/">) {
         <div className="relative mx-auto flex max-w-7xl min-[1800px]:max-w-[92vw] items-center gap-4 px-4 py-3 sm:px-6">
           <Link href="/panel" className="font-bold text-blue-700">Helpdesk IT</Link>
 
-          {/* Escritorio, tablet horizontal y TV */}
-          <nav className="hidden gap-1 text-sm md:flex">
+          {/* Escritorio, portátil y TV */}
+          <nav className="hidden gap-1 text-sm lg:flex">
             {nav.map((n) => (
               <Link key={n.href} href={n.href} className="rounded-md px-3 py-1.5 text-slate-700 hover:bg-slate-100">
                 {n.label}
               </Link>
             ))}
           </nav>
-          <div className="ml-auto hidden items-center gap-3 text-sm md:flex">
+          <div className="ml-auto hidden items-center gap-3 text-sm lg:flex">
             {scope}
-            <span className="hidden text-slate-600 lg:inline">{s.user.name}</span>
+            <span className="hidden text-slate-600 xl:inline">{s.user.name}</span>
             {logout}
           </div>
 
-          {/* Celular y tablet vertical */}
-          <div className="ml-auto md:hidden">
+          {/* Celular y tablet */}
+          <div className="ml-auto lg:hidden">
             <MobileMenu>
               <p className="pb-2 text-sm font-medium text-slate-800">{s.user.name}</p>
               <div className="pb-3 text-sm">{scope}</div>

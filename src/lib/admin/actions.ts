@@ -42,6 +42,8 @@ export async function createUserAction(_prev: FormState, fd: FormData): Promise<
   const name = str(fd, "name", 120);
   const email = str(fd, "email", 254).toLowerCase();
   const role = parseRole(str(fd, "role", 20));
+  const jobTitle = str(fd, "jobTitle", 120) || null;
+  const canApprovePurchases = fd.get("canApprovePurchases") === "on";
   const companyIds = await activeCompanyIds(fd.getAll("companyIds").filter((v): v is string => typeof v === "string").slice(0, 100));
 
   if (!documentNumber) return { error: "Número de documento no válido: use solo números y letras (4 a 20)." };
@@ -63,6 +65,8 @@ export async function createUserAction(_prev: FormState, fd: FormData): Promise<
       name,
       email,
       role,
+      jobTitle,
+      canApprovePurchases,
       passwordHash: await hashPassword(temp),
       mustChangePassword: true,
       // El personal de TI ve todas las empresas: no necesita membresías.
@@ -199,6 +203,8 @@ export async function updateUserAction(_prev: FormState, fd: FormData): Promise<
   const documentNumber = normalizeDocument(str(fd, "document", 40));
   const name = str(fd, "name", 120);
   const email = str(fd, "email", 254).toLowerCase();
+  const jobTitle = str(fd, "jobTitle", 120) || null;
+  const canApprovePurchases = fd.get("canApprovePurchases") === "on";
   if (!documentNumber) return { error: "Número de documento no válido." };
   if (name.length < 2) return { error: "Escriba el nombre completo." };
   if (!EMAIL_RE.test(email)) return { error: "Correo no válido." };
@@ -208,15 +214,21 @@ export async function updateUserAction(_prev: FormState, fd: FormData): Promise<
   if (await db.user.findFirst({ where: { documentNumber, id: { not: userId } }, select: { id: true } })) return { error: "Otro usuario ya tiene ese documento." };
   if (await db.user.findFirst({ where: { email, id: { not: userId } }, select: { id: true } })) return { error: "Otro usuario ya tiene ese correo." };
 
-  await db.user.update({ where: { id: userId }, data: { documentNumber, name, email } });
+  await db.user.update({ where: { id: userId }, data: { documentNumber, name, email, jobTitle, canApprovePurchases } });
   const docChanged = current.documentNumber !== documentNumber;
   // Si cambia el documento cambia el usuario de acceso: se cierran sus sesiones.
   if (docChanged && userId !== admin.userId) await revokeUserSessions(userId);
-  await audit({ action: "user.updated", actorId: admin.userId, targetId: userId, detail: { documentChanged: docChanged } });
+  await audit({ action: "user.updated", actorId: admin.userId, targetId: userId, detail: { documentChanged: docChanged, jobTitle, canApprovePurchases } });
   return done(docChanged ? `Datos guardados. Ahora inicia sesión con el documento ${documentNumber}.` : "Datos guardados.");
 }
 
 // --- Categorías y subcategorías de TI (comunes a todas las empresas) ----------------
+
+/** Grupo de técnicos válido ("" = sin grupo / hereda). */
+async function parseGroup(v: string): Promise<string | null | "invalid"> {
+  if (!v) return null;
+  return (await db.techGroup.findFirst({ where: { id: v, active: true }, select: { id: true } })) ? v : "invalid";
+}
 
 function parseHours(v: string): number | null | "invalid" {
   if (!v) return null;
@@ -229,8 +241,11 @@ export async function createCategoryAction(_prev: FormState, fd: FormData): Prom
   const name = str(fd, "name", 80);
   const parentId = str(fd, "parentId", 40) || null;
   const slaHours = parseHours(str(fd, "slaHours", 6));
+  const groupId = await parseGroup(str(fd, "groupId", 40));
+  const requiresAsset = fd.get("requiresAsset") === "on";
   if (name.length < 2) return { error: "Escriba el nombre." };
   if (slaHours === "invalid") return { error: "El ANS debe ser un número entero de horas (1 a 2000)." };
+  if (groupId === "invalid") return { error: "Grupo no válido." };
   if (!parentId && !slaHours) return { error: "Indique el ANS en horas hábiles para la categoría." };
   if (parentId) {
     const parent = await db.ticketCategory.findUnique({ where: { id: parentId }, select: { parentId: true } });
@@ -239,8 +254,8 @@ export async function createCategoryAction(_prev: FormState, fd: FormData): Prom
   if (await db.ticketCategory.findFirst({ where: { parentId, name: { equals: name, mode: "insensitive" } } })) {
     return { error: "Ya existe con ese nombre." };
   }
-  const c = await db.ticketCategory.create({ data: { name, parentId, slaHours } });
-  await audit({ action: "category.created", actorId: admin.userId, targetId: c.id, detail: { name, parentId, slaHours } });
+  const c = await db.ticketCategory.create({ data: { name, parentId, slaHours, groupId, requiresAsset } });
+  await audit({ action: "category.created", actorId: admin.userId, targetId: c.id, detail: { name, parentId, slaHours, groupId, requiresAsset } });
   revalidatePath("/admin/categorias");
   return { ok: `«${name}» creada.` };
 }
@@ -251,6 +266,9 @@ export async function updateCategoryAction(_prev: FormState, fd: FormData): Prom
   const name = str(fd, "name", 80);
   const slaHours = parseHours(str(fd, "slaHours", 6));
   const active = fd.get("active") === "on";
+  const requiresAsset = fd.get("requiresAsset") === "on";
+  const groupId = await parseGroup(str(fd, "groupId", 40));
+  if (groupId === "invalid") return { error: "Grupo no válido." };
   const c = await db.ticketCategory.findUnique({ where: { id } });
   if (!c) return { error: "No encontrada." };
   if (name.length < 2) return { error: "Escriba el nombre." };
@@ -259,10 +277,10 @@ export async function updateCategoryAction(_prev: FormState, fd: FormData): Prom
   if (await db.ticketCategory.findFirst({ where: { parentId: c.parentId, id: { not: id }, name: { equals: name, mode: "insensitive" } } })) {
     return { error: "Ya existe otra con ese nombre." };
   }
-  await db.ticketCategory.update({ where: { id }, data: { name, slaHours, active } });
-  await audit({ action: "category.updated", actorId: admin.userId, targetId: id, detail: { name, slaHours, active } });
+  await db.ticketCategory.update({ where: { id }, data: { name, slaHours, active, groupId, requiresAsset } });
+  await audit({ action: "category.updated", actorId: admin.userId, targetId: id, detail: { name, slaHours, active, groupId, requiresAsset } });
   revalidatePath("/admin/categorias");
-  return { ok: "Guardado. El nuevo ANS aplica a los tickets que se creen o recategoricen desde ahora." };
+  return { ok: "Guardado. El nuevo ANS y el grupo aplican a los tickets que se creen o recategoricen desde ahora." };
 }
 
 export async function deleteCategoryAction(_prev: FormState, fd: FormData): Promise<FormState> {

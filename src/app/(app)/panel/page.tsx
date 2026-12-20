@@ -2,6 +2,7 @@ import Link from "next/link";
 import { db } from "@/lib/db";
 import { isStaff, requireCompany, requireUser, ROLE_LABEL } from "@/lib/auth/dal";
 import { visibleTicketsWhere } from "@/lib/tickets/access";
+import { visiblePurchasesWhere } from "@/lib/purchases/access";
 import { OPEN_STATUSES } from "@/lib/tickets/labels";
 import { Alert, Card } from "@/components/ui";
 import type { Prisma } from "@/generated/prisma/client";
@@ -32,6 +33,14 @@ export default async function PanelPage(props: PageProps<"/panel">) {
         { label: "Resueltos por confirmar", value: await count({ ...base, companyId: ctx!.company.id, status: "RESUELTO" }), href: "/tickets?estado=RESUELTO" },
       ];
 
+  // Gerencia: compras que esperan su decisión. TI: compras aprobadas por gestionar.
+  const pScope = visiblePurchasesWhere(user);
+  const [toApprove, toBuy, myAssets] = await Promise.all([
+    user.canApprovePurchases && pScope ? db.purchaseRequest.count({ where: { AND: [pScope, { status: "PENDIENTE", requesterId: { not: user.id } }] } }) : 0,
+    staff ? db.purchaseRequest.count({ where: { status: { in: ["APROBADA", "COMPRADA"] }, company: { active: true } } }) : 0,
+    staff ? 0 : db.asset.count({ where: { assignedToId: user.id, company: { active: true } } }),
+  ]);
+
   return (
     <div className="space-y-6">
       {sp["sin-permiso"] && <Alert>No tiene permiso para ver esa sección con su rol.</Alert>}
@@ -58,7 +67,17 @@ export default async function PanelPage(props: PageProps<"/panel">) {
           </Link>
         ))}
       </div>
-      <p className="text-xs text-slate-500">Inventario tecnológico y aprobación de compras se agregan en las siguientes etapas.</p>
+      <div className="flex flex-col gap-3">
+        {toApprove > 0 && (
+          <Link href="/compras?estado=PENDIENTE"><Alert kind="info">Tiene <strong>{toApprove}</strong> solicitud(es) de compra esperando su aprobación.</Alert></Link>
+        )}
+        {toBuy > 0 && (
+          <Link href="/compras"><Alert kind="info"><strong>{toBuy}</strong> compra(s) aprobadas por comprar o recibir.</Alert></Link>
+        )}
+        {!staff && (
+          <Link href="/mis-elementos" className="text-sm text-blue-700 hover:underline">Ver mis elementos tecnológicos ({myAssets})</Link>
+        )}
+      </div>
     </div>
   );
 }

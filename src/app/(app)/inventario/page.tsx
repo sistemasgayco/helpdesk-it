@@ -1,0 +1,202 @@
+import Link from "next/link";
+import { redirect } from "next/navigation";
+import { db } from "@/lib/db";
+import { isStaff, requireUser } from "@/lib/auth/dal";
+import { createAssetAction } from "@/lib/inventory/actions";
+import { ASSET_STATUSES, ASSET_STATUS_LABEL, parseAssetStatus } from "@/lib/inventory/labels";
+import { ActionForm, SubmitButton } from "@/components/action-form";
+import { Button, Card, Field, Select } from "@/components/ui";
+import type { Prisma } from "@/generated/prisma/client";
+import { AssetFields, AssetStatusBadge } from "./asset-ui";
+
+export const metadata = { title: "Inventario · Helpdesk IT" };
+
+const PAGE_SIZE = 50;
+const param = (v: string | string[] | undefined, max = 60) => (typeof v === "string" ? v.trim().slice(0, max) : "");
+
+export default async function InventoryPage(props: PageProps<"/inventario">) {
+  const s = await requireUser();
+  if (!isStaff(s.user.role)) redirect("/mis-elementos");
+  const sp = await props.searchParams;
+
+  const companies = await db.company.findMany({ where: { active: true }, select: { id: true, name: true }, orderBy: { name: "asc" } });
+  const empresa = companies.some((c) => c.id === param(sp.empresa)) ? param(sp.empresa) : "";
+  const estado = parseAssetStatus(param(sp.estado));
+  const persona = param(sp.persona, 40);
+  const tipo = param(sp.tipo, 60);
+  const q = param(sp.q, 100);
+  const page = Math.max(1, Math.min(1000, Number(param(sp.pagina)) || 1));
+
+  const where: Prisma.AssetWhereInput = {
+    company: { active: true },
+    ...(empresa ? { companyId: empresa } : {}),
+    ...(estado ? { status: estado } : param(sp.estado) === "todos" ? {} : { status: { not: "DADO_DE_BAJA" } }),
+    ...(persona === "sin" ? { assignedToId: null } : persona ? { assignedToId: persona } : {}),
+    ...(tipo ? { type: { equals: tipo, mode: "insensitive" } } : {}),
+    ...(q
+      ? {
+          OR: [
+            { assetTag: { contains: q, mode: "insensitive" } },
+            { serialNumber: { contains: q, mode: "insensitive" } },
+            { brand: { contains: q, mode: "insensitive" } },
+            { model: { contains: q, mode: "insensitive" } },
+            { assignedTo: { name: { contains: q, mode: "insensitive" } } },
+            { assignedTo: { documentNumber: { contains: q.toUpperCase() } } },
+          ],
+        }
+      : {}),
+  };
+
+  const [total, assets, types, personName, formCompany] = await Promise.all([
+    db.asset.count({ where }),
+    db.asset.findMany({
+      where,
+      orderBy: [{ company: { name: "asc" } }, { assetTag: "asc" }],
+      skip: (page - 1) * PAGE_SIZE,
+      take: PAGE_SIZE,
+      select: {
+        id: true, assetTag: true, type: true, brand: true, model: true, serialNumber: true, status: true, location: true,
+        company: { select: { name: true } },
+        assignedTo: { select: { id: true, name: true, jobTitle: true } },
+        _count: { select: { tickets: true } },
+      },
+    }),
+    db.asset.findMany({ distinct: ["type"], select: { type: true }, orderBy: { type: "asc" } }),
+    persona && persona !== "sin" ? db.user.findUnique({ where: { id: persona }, select: { name: true } }) : null,
+    empresa ? db.company.findUnique({ where: { id: empresa }, select: { id: true, name: true } }) : null,
+  ]);
+
+  // Personas a las que se puede asignar al registrar (si hay empresa elegida en el filtro).
+  const holders = formCompany
+    ? await db.user.findMany({
+        where: { active: true, OR: [{ role: { in: ["TECNICO", "ADMINISTRADOR"] } }, { memberships: { some: { companyId: formCompany.id } } }] },
+        select: { id: true, name: true, documentNumber: true },
+        orderBy: { name: "asc" },
+      })
+    : [];
+
+  const qs = (p: number) => {
+    const u = new URLSearchParams();
+    for (const [k, val] of Object.entries({ empresa, estado: param(sp.estado), persona, tipo, q })) if (val) u.set(k, val);
+    u.set("pagina", String(p));
+    return `/inventario?${u}`;
+  };
+
+  return (
+    <div className="space-y-6">
+      <div>
+        <h1 className="text-2xl font-bold">Inventario tecnológico</h1>
+        <p className="text-slate-600">{personName ? `Elementos de ${personName.name}.` : "Quién tiene cada elemento, en todas las empresas."}</p>
+      </div>
+
+      <form method="get" className="flex flex-wrap items-end gap-3">
+        <div className="w-full sm:w-48">
+          <Select label="Empresa" name="empresa" defaultValue={empresa}>
+            <option value="">Todas</option>
+            {companies.map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}
+          </Select>
+        </div>
+        <div className="w-full sm:w-44">
+          <Select label="Estado" name="estado" defaultValue={param(sp.estado)}>
+            <option value="">Activos (sin bajas)</option>
+            <option value="todos">Todos</option>
+            {ASSET_STATUSES.map((st) => <option key={st} value={st}>{ASSET_STATUS_LABEL[st]}</option>)}
+          </Select>
+        </div>
+        <div className="w-full sm:w-48">
+          <Select label="Tipo" name="tipo" defaultValue={tipo}>
+            <option value="">Todos</option>
+            {types.map((t) => <option key={t.type} value={t.type}>{t.type}</option>)}
+          </Select>
+        </div>
+        <div className="w-full sm:w-40">
+          <Select label="Asignación" name="persona" defaultValue={persona === "sin" ? "sin" : ""}>
+            <option value="">Todos</option>
+            <option value="sin">Sin asignar</option>
+          </Select>
+        </div>
+        <div className="w-full sm:w-60"><Field label="Buscar" name="q" defaultValue={q} placeholder="Código, serial, marca o persona" /></div>
+        <Button type="submit" variant="secondary">Filtrar</Button>
+      </form>
+
+      <Card className="overflow-x-auto p-0 sm:p-0">
+        {assets.length === 0 ? (
+          <p className="p-6 text-sm text-slate-600">No hay elementos con estos filtros.</p>
+        ) : (
+          <table className="rtable w-full text-left text-sm">
+            <thead className="bg-slate-50 text-xs uppercase text-slate-500">
+              <tr>
+                <th className="px-4 py-3">Código</th>
+                <th className="px-4 py-3">Elemento</th>
+                <th className="px-4 py-3">Serial</th>
+                {!empresa && <th className="px-4 py-3">Empresa</th>}
+                <th className="px-4 py-3">Lo tiene</th>
+                <th className="px-4 py-3">Estado</th>
+                <th className="px-4 py-3">Tickets</th>
+              </tr>
+            </thead>
+            <tbody className="divide-y">
+              {assets.map((a) => (
+                <tr key={a.id} className="hover:bg-slate-50">
+                  <td data-label="Código" className="px-4 py-3"><Link href={`/inventario/${a.id}`} className="font-medium text-blue-700 hover:underline">{a.assetTag}</Link></td>
+                  <td data-label="Elemento" className="px-4 py-3">{a.type}<span className="block text-xs text-slate-500">{[a.brand, a.model].filter(Boolean).join(" ")}</span></td>
+                  <td data-label="Serial" className="px-4 py-3 text-slate-600">{a.serialNumber ?? "—"}</td>
+                  {!empresa && <td data-label="Empresa" className="px-4 py-3">{a.company.name}</td>}
+                  <td data-label="Lo tiene" className="px-4 py-3">
+                    {a.assignedTo ? (
+                      <Link href={`/inventario?persona=${a.assignedTo.id}&estado=todos`} className="hover:underline">
+                        {a.assignedTo.name}
+                        {a.assignedTo.jobTitle && <span className="block text-xs text-slate-500">{a.assignedTo.jobTitle}</span>}
+                      </Link>
+                    ) : (
+                      <span className="text-slate-500">{a.location ?? "—"}</span>
+                    )}
+                  </td>
+                  <td data-label="Estado" className="px-4 py-3"><AssetStatusBadge status={a.status} /></td>
+                  <td data-label="Tickets" className="px-4 py-3 text-slate-600">{a._count.tickets}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        )}
+      </Card>
+      {total > PAGE_SIZE && (
+        <div className="flex items-center gap-3 text-sm">
+          {page > 1 && <Link href={qs(page - 1)} className="text-blue-700 hover:underline">← Anterior</Link>}
+          <span className="text-slate-600">Página {page} de {Math.ceil(total / PAGE_SIZE)} · {total} elementos</span>
+          {page * PAGE_SIZE < total && <Link href={qs(page + 1)} className="text-blue-700 hover:underline">Siguiente →</Link>}
+        </div>
+      )}
+
+      <Card>
+        <h2 className="mb-1 font-semibold">Registrar elemento</h2>
+        {!formCompany ? (
+          <form method="get" className="mt-3 flex flex-wrap items-end gap-3">
+            <div className="w-full sm:w-64">
+              <Select label="¿De qué empresa es el elemento?" name="empresa" required defaultValue="">
+                <option value="" disabled>Elija la empresa</option>
+                {companies.map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}
+              </Select>
+            </div>
+            <Button type="submit" variant="secondary">Continuar</Button>
+          </form>
+        ) : (
+          <>
+            <p className="mb-4 text-sm text-slate-600">Empresa: {formCompany.name}</p>
+            <ActionForm action={createAssetAction}>
+              <input type="hidden" name="companyId" value={formCompany.id} />
+              <AssetFields />
+              <div className="sm:w-80">
+                <Select label="Asignar a (opcional)" name="assignedToId" defaultValue="">
+                  <option value="">Queda en bodega</option>
+                  {holders.map((h) => <option key={h.id} value={h.id}>{h.name} · {h.documentNumber}</option>)}
+                </Select>
+              </div>
+              <SubmitButton>Registrar elemento</SubmitButton>
+            </ActionForm>
+          </>
+        )}
+      </Card>
+    </div>
+  );
+}

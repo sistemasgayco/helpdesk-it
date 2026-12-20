@@ -39,6 +39,7 @@ export default async function TicketsPage(props: PageProps<"/tickets">) {
   if (prioridad) and.push({ priority: prioridad });
   if (asignacion === "mios") and.push({ assigneeId: v.user.id });
   if (asignacion === "sin") and.push({ assigneeId: null });
+  if (asignacion === "grupo") and.push({ group: { members: { some: { userId: v.user.id } } } });
   if (asignacion === "observo") and.push({ watchers: { some: { userId: v.user.id } } });
   const ans = param(sp.ans);
   if (ans === "vencidos") and.push({ status: { in: ["ABIERTO", "EN_PROGRESO"] }, slaDueAt: { lt: new Date() } });
@@ -114,6 +115,7 @@ export default async function TicketsPage(props: PageProps<"/tickets">) {
               <option value="">Todos</option>
               <option value="mios">Asignados a mí</option>
               <option value="sin">Sin asignar</option>
+              <option value="grupo">De mis grupos</option>
               <option value="observo">Que observo</option>
             </Select>
           </div>

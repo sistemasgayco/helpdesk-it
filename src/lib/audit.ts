@@ -30,7 +30,22 @@ export type AuditAction =
   | "category.created"
   | "category.deleted"
   | "category.updated"
-  | "settings.business_hours";
+  | "settings.business_hours"
+  | "group.created"
+  | "group.updated"
+  | "group.member_added"
+  | "group.member_removed"
+  | "asset.created"
+  | "asset.updated"
+  | "asset.assigned"
+  | "asset.returned"
+  | "purchase.created"
+  | "purchase.approved"
+  | "purchase.rejected"
+  | "purchase.cancelled"
+  | "purchase.purchased"
+  | "purchase.received"
+  | "file.uploaded";
 
 export async function audit(entry: {
   action: AuditAction;

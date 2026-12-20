@@ -33,6 +33,10 @@ const nextConfig: NextConfig = {
   // App interna con sesión: todo se renderiza por petición. Sin Cache
   // Components se evita cualquier riesgo de cachear datos de un usuario.
   cacheComponents: false,
+  // Las cotizaciones y facturas se suben por Server Actions (hasta 5 archivos de 10 MB).
+  experimental: {
+    serverActions: { bodySizeLimit: "55mb" },
+  },
   turbopack: {
     rules: {
       "*.css": {

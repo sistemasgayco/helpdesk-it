@@ -7,7 +7,7 @@ import { usePathname } from "next/navigation";
 export function MobileMenu({ children }: { children: ReactNode }) {
   const pathname = usePathname();
   return (
-    <details key={pathname} className="group md:hidden">
+    <details key={pathname} className="group lg:hidden">
       <summary
         className="menu-toggle flex size-10 cursor-pointer items-center justify-center rounded-lg border border-slate-300 text-slate-700"
         aria-label="Abrir menú"

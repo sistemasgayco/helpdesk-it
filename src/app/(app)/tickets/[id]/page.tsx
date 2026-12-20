@@ -1,7 +1,10 @@
 import Link from "next/link";
 import { notFound } from "next/navigation";
 import { db } from "@/lib/db";
-import { findVisibleTicket, listCategoryTree, listStaff, requireTicketViewer } from "@/lib/tickets/access";
+import { findVisibleTicket, listCategoryTree, listStaff, listTicketAssets, requireTicketViewer } from "@/lib/tickets/access";
+import { AssetSelect } from "../asset-select";
+import { PurchaseStatusBadge } from "../../compras/badges";
+import { money } from "@/lib/purchases/labels";
 import { getBusinessHours, slaView } from "@/lib/sla/sla";
 import { formatMinutes } from "@/lib/sla/calendar";
 import { CategorySelect } from "../category-select";
@@ -21,7 +24,12 @@ function eventText(type: string, from: string | null, to: string | null): string
     case "CREADO": return "creó el ticket";
     case "ESTADO": return `cambió el estado de «${label(from)}» a «${label(to)}»`;
     case "PRIORIDAD": return `cambió la prioridad de «${label(from)}» a «${label(to)}»`;
-    case "ASIGNACION": return to ? `asignó el ticket a ${to}` : "dejó el ticket sin asignar";
+    case "ASIGNACION":
+      if (from === "AUTO") return `asignó automáticamente a ${to} (técnico del grupo con menos carga)`;
+      return to ? `asignó el ticket a ${to}` : "dejó el ticket sin asignar";
+    case "GRUPO": return to ? `envió el ticket al grupo «${to}»` : "dejó el ticket sin grupo";
+    case "ELEMENTO": return to ? `cambió el elemento a «${to}»` : "quitó el elemento";
+    case "COMPRA": return to ?? "actualizó una compra";
     case "CATEGORIA": return to ? `cambió la categoría a «${to}»` : "quitó la categoría";
     case "OBSERVADOR": return to ? `agregó a ${to} como observador` : `quitó a ${from} de los observadores`;
     default: return type;
@@ -38,7 +46,7 @@ export default async function TicketPage(props: PageProps<"/tickets/[id]">) {
   if (!ticket) notFound();
 
   const canManageWatchers = v.staff || ticket.requesterId === v.user.id;
-  const [comments, events, staffList, categories, watchers, hours] = await Promise.all([
+  const [comments, events, staffList, categories, watchers, hours, assets, purchases] = await Promise.all([
     db.ticketComment.findMany({
       // Las notas internas nunca salen del servidor hacia un usuario final.
       where: { ticketId: ticket.id, ...(v.staff ? {} : { internal: false }) },
@@ -50,6 +58,12 @@ export default async function TicketPage(props: PageProps<"/tickets/[id]">) {
     v.staff ? listCategoryTree() : Promise.resolve([]),
     db.ticketWatcher.findMany({ where: { ticketId: ticket.id }, include: { user: { select: { id: true, name: true } } }, orderBy: { createdAt: "asc" } }),
     getBusinessHours(),
+    v.staff ? listTicketAssets(ticket.companyId) : Promise.resolve([]),
+    db.purchaseRequest.findMany({
+      where: { ticketId: ticket.id },
+      orderBy: { createdAt: "asc" },
+      select: { id: true, number: true, title: true, status: true, total: true },
+    }),
   ]);
   const sla = slaView(ticket, hours);
   // Personas que se pueden agregar como observadores: TI y usuarios de la empresa del ticket.
@@ -115,7 +129,7 @@ export default async function TicketPage(props: PageProps<"/tickets/[id]">) {
           {timeline.map((item) =>
             item.kind === "event" ? (
               <p key={item.e.id} className="pl-3 text-xs text-slate-500">
-                {fmt.format(item.at)} · <strong>{item.e.actor.name}</strong> {eventText(item.e.type, item.e.fromValue, item.e.toValue)}
+                {fmt.format(item.at)} · <strong>{item.e.type === "GRUPO" || (item.e.type === "ASIGNACION" && item.e.fromValue === "AUTO") ? "El sistema" : item.e.actor.name}</strong> {eventText(item.e.type, item.e.fromValue, item.e.toValue)}
               </p>
             ) : (
               <div
@@ -162,6 +176,17 @@ export default async function TicketPage(props: PageProps<"/tickets/[id]">) {
               {v.staff && <dd className="text-xs text-slate-500">Doc. {ticket.requester.documentNumber} · {ticket.requester.email}</dd>}</div>
             <div><dt className="text-xs uppercase text-slate-500">Asignado a</dt><dd>{ticket.assignee?.name ?? "Sin asignar"}</dd></div>
             <div><dt className="text-xs uppercase text-slate-500">Categoría</dt><dd>{categoryName ?? "Sin categoría"}</dd></div>
+            {ticket.group && <div><dt className="text-xs uppercase text-slate-500">Grupo</dt><dd>{ticket.group.name}</dd></div>}
+            <div>
+              <dt className="text-xs uppercase text-slate-500">Elemento</dt>
+              {ticket.asset ? (
+                <dd>
+                  {v.staff ? <Link href={`/inventario/${ticket.asset.id}`} className="text-blue-700 hover:underline">{ticket.asset.assetTag}</Link> : ticket.asset.assetTag}
+                  {" · "}{ticket.asset.type} {[ticket.asset.brand, ticket.asset.model].filter(Boolean).join(" ")}
+                  {ticket.asset.serialNumber && <span className="block text-xs text-slate-500">Serial {ticket.asset.serialNumber}</span>}
+                </dd>
+              ) : <dd className="text-slate-500">No aplica</dd>}
+            </div>
             {ticket.resolvedAt && <div><dt className="text-xs uppercase text-slate-500">Resuelto</dt><dd>{fmt.format(ticket.resolvedAt)}</dd></div>}
           </dl>
         </Card>
@@ -179,7 +204,7 @@ export default async function TicketPage(props: PageProps<"/tickets/[id]">) {
               {ticket.firstResponseAt && <div className="flex justify-between gap-2"><dt className="text-slate-500">Primera respuesta</dt><dd>{fmt.format(ticket.firstResponseAt)}</dd></div>}
             </dl>
           )}
-          <p className="mt-3 text-xs text-slate-500">Se cuenta en horario hábil y se pausa mientras el ticket espera respuesta del usuario.</p>
+          <p className="mt-3 text-xs text-slate-500">Se cuenta en horario hábil y se pausa mientras el ticket espera respuesta del usuario o un repuesto.</p>
         </Card>
 
         <Card>
@@ -214,6 +239,30 @@ export default async function TicketPage(props: PageProps<"/tickets/[id]">) {
           <p className="mt-3 text-xs text-slate-500">Los observadores pueden ver el ticket y comentar.</p>
         </Card>
 
+        {(v.staff || purchases.length > 0) && (
+          <Card>
+            <h2 className="font-semibold">Repuestos y compras</h2>
+            {purchases.length === 0 && <p className="mt-2 text-sm text-slate-500">No se han pedido repuestos.</p>}
+            <ul className="mt-2 space-y-2 text-sm">
+              {purchases.map((p) => (
+                <li key={p.id} className="flex flex-wrap items-center justify-between gap-2">
+                  {v.staff ? <Link href={`/compras/${p.id}`} className="text-blue-700 hover:underline">OC-{p.number} {p.title}</Link> : <span>OC-{p.number} {p.title}</span>}
+                  <span className="flex items-center gap-2">
+                    {v.staff && <span className="text-xs text-slate-500">{money.format(Number(p.total))}</span>}
+                    <PurchaseStatusBadge status={p.status} />
+                  </span>
+                </li>
+              ))}
+            </ul>
+            {v.staff && !closed && ticket.status !== "RESUELTO" && (
+              <Link href={`/compras/nueva?ticket=${ticket.id}`} className="mt-3 inline-flex min-h-10 w-full items-center justify-center rounded-lg border border-slate-300 px-4 py-2 text-sm font-medium hover:bg-slate-50">
+                Solicitar repuesto
+              </Link>
+            )}
+            {v.staff && <p className="mt-2 text-xs text-slate-500">Se adjunta la cotización y Gerencia la aprueba. Mientras tanto el ANS queda en pausa.</p>}
+          </Card>
+        )}
+
         {v.staff && (
           <Card>
             <h2 className="mb-3 font-semibold">Gestionar</h2>
@@ -236,6 +285,7 @@ export default async function TicketPage(props: PageProps<"/tickets/[id]">) {
                 {staffList.map((s) => <option key={s.id} value={s.id}>{s.name}</option>)}
               </Select>
               <CategorySelect tree={categories} defaultValue={ticket.categoryId ?? ""} />
+              <AssetSelect assets={assets} grouped defaultValue={ticket.assetId ?? ""} />
               <SubmitButton className="w-full" variant="secondary">Guardar cambios</SubmitButton>
             </ActionForm>
           </Card>

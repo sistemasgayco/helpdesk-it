@@ -9,6 +9,26 @@ import type { FormState } from "@/lib/auth/actions";
 import type { TicketStatus } from "@/generated/prisma/client";
 import { findVisibleTicket, requireTicketViewer } from "./access";
 import { recomputeTicketSla, slaMinutesForCategory } from "@/lib/sla/sla";
+import { autoRouteTicket } from "./assign";
+import { assetLabel } from "@/lib/inventory/labels";
+
+/** ¿La categoría (o su categoría padre) exige escoger el elemento afectado? */
+async function categoryRequiresAsset(categoryId: string | null) {
+  if (!categoryId) return false;
+  const c = await db.ticketCategory.findUnique({ where: { id: categoryId }, select: { requiresAsset: true, parent: { select: { requiresAsset: true } } } });
+  return !!(c?.requiresAsset || c?.parent?.requiresAsset);
+}
+
+/**
+ * Elemento válido para un ticket. El usuario final solo puede escoger los
+ * elementos que tiene asignados; TI puede escoger cualquiera de la empresa.
+ */
+async function validAsset(assetId: string, companyId: string, requesterId: string, staff: boolean) {
+  return db.asset.findFirst({
+    where: { id: assetId, companyId, status: { not: "DADO_DE_BAJA" }, ...(staff ? {} : { assignedToId: requesterId }) },
+    select: { id: true, assetTag: true, type: true, brand: true, model: true },
+  });
+}
 
 /** Categoría activa válida (categoría o subcategoría). */
 async function validCategory(categoryId: string | null) {
@@ -81,6 +101,12 @@ export async function createTicketAction(_prev: FormState, fd: FormData): Promis
     requesterId = requested;
   }
 
+  const assetId = str(fd, "assetId", 40) || null;
+  if (assetId && !(await validAsset(assetId, companyId, requesterId, v.staff))) return { error: "Elemento no válido: escoja uno de los elementos asignados." };
+  if (!assetId && (await categoryRequiresAsset(categoryId))) {
+    return { error: "Para esta categoría debe escoger el elemento afectado. Si no aparece, pida a TI que lo registre a su nombre." };
+  }
+
   const ticket = await db.$transaction(async (tx) => {
     // Consecutivo atómico por empresa.
     const { ticketSeq } = await tx.company.update({
@@ -89,12 +115,14 @@ export async function createTicketAction(_prev: FormState, fd: FormData): Promis
       select: { ticketSeq: true },
     });
     const t = await tx.ticket.create({
-      data: { number: ticketSeq, companyId, title, description, priority, categoryId, requesterId, slaMinutes },
+      data: { number: ticketSeq, companyId, title, description, priority, categoryId, requesterId, slaMinutes, assetId },
     });
     await tx.ticketEvent.create({ data: { ticketId: t.id, actorId: v.user.id, type: "CREADO", toValue: priority } });
     return t;
   });
 
+  // Grupo de la categoría y técnico con menos carga.
+  await autoRouteTicket(ticket.id, v.user.id);
   await recomputeTicketSla(ticket.id);
   redirect(`/tickets/${ticket.id}`);
 }
@@ -141,18 +169,22 @@ export async function updateTicketAction(_prev: FormState, fd: FormData): Promis
   const priority = parsePriority(str(fd, "priority", 20));
   const assigneeId = str(fd, "assigneeId", 40) || null;
   const categoryId = str(fd, "categoryId", 40) || null;
+  const assetId = fd.has("assetId") ? str(fd, "assetId", 40) || null : ticket.assetId;
   if (!status || !priority) return { error: "Estado o prioridad no válidos." };
+  const asset = assetId && assetId !== ticket.assetId ? await validAsset(assetId, ticket.companyId, ticket.requesterId, true) : null;
+  if (assetId && assetId !== ticket.assetId && !asset) return { error: "Elemento no válido." };
 
   if (assigneeId && !(await db.user.findFirst({ where: { id: assigneeId, active: true, role: { in: ["TECNICO", "ADMINISTRADOR"] } } }))) {
     return { error: "Solo se puede asignar a personal de TI activo." };
   }
   if (categoryId !== ticket.categoryId && !(await validCategory(categoryId))) return { error: "Categoría no válida." };
 
-  const events: { type: "ESTADO" | "PRIORIDAD" | "ASIGNACION" | "CATEGORIA"; fromValue: string | null; toValue: string | null }[] = [];
+  const events: { type: "ESTADO" | "PRIORIDAD" | "ASIGNACION" | "CATEGORIA" | "ELEMENTO"; fromValue: string | null; toValue: string | null }[] = [];
   if (status !== ticket.status) events.push({ type: "ESTADO", fromValue: ticket.status, toValue: status });
   if (priority !== ticket.priority) events.push({ type: "PRIORIDAD", fromValue: ticket.priority, toValue: priority });
   if (assigneeId !== ticket.assigneeId) events.push({ type: "ASIGNACION", fromValue: ticket.assignee?.name ?? null, toValue: assigneeId });
   if (categoryId !== ticket.categoryId) events.push({ type: "CATEGORIA", fromValue: await categoryLabel(ticket.categoryId), toValue: categoryId });
+  if (assetId !== ticket.assetId) events.push({ type: "ELEMENTO", fromValue: ticket.asset ? assetLabel(ticket.asset) : null, toValue: asset ? assetLabel(asset) : null });
   if (events.length === 0) return { ok: "No hubo cambios." };
 
   // Guardar nombres legibles en el historial.
@@ -168,6 +200,7 @@ export async function updateTicketAction(_prev: FormState, fd: FormData): Promis
         priority,
         assigneeId,
         categoryId,
+        assetId,
         // Al cambiar la categoría cambia la meta de ANS.
         ...(categoryId !== ticket.categoryId ? { slaMinutes: await slaMinutesForCategory(categoryId) } : {}),
         ...(status !== ticket.status ? statusDates(status) : {}),
@@ -184,6 +217,9 @@ export async function updateTicketAction(_prev: FormState, fd: FormData): Promis
       })),
     }),
   ]);
+  // Si cambió la categoría, el ticket pasa al grupo que la atiende. Si el
+  // técnico eligió a mano un responsable, se respeta.
+  if (categoryId !== ticket.categoryId) await autoRouteTicket(ticket.id, s.user.id, { keepAssignee: assigneeId !== ticket.assigneeId });
   await recomputeTicketSla(ticket.id);
   revalidatePath(`/tickets/${ticket.id}`);
   return { ok: "Ticket actualizado." };

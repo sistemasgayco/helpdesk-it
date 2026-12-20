@@ -1,7 +1,8 @@
 import Link from "next/link";
 import { redirect } from "next/navigation";
 import { db } from "@/lib/db";
-import { listCategoryTree, listRequesters, requireTicketViewer } from "@/lib/tickets/access";
+import { listCategoryTree, listRequesters, listTicketAssets, requireTicketViewer } from "@/lib/tickets/access";
+import { AssetSelect } from "../asset-select";
 import { CategorySelect } from "../category-select";
 import { createTicketAction } from "@/lib/tickets/actions";
 import { PRIORITIES, PRIORITY_LABEL } from "@/lib/tickets/labels";
@@ -37,9 +38,11 @@ export default async function NewTicketPage(props: PageProps<"/tickets/nuevo">) 
     );
   }
 
-  const [categories, requesters] = await Promise.all([
+  const [categories, requesters, assets] = await Promise.all([
     listCategoryTree(),
     v.staff ? listRequesters(company!.id) : Promise.resolve([]),
+    // El usuario solo ve los elementos que tiene asignados; TI ve todos los de la empresa.
+    listTicketAssets(company!.id, v.staff ? undefined : v.user.id),
   ]);
 
   return (
@@ -79,6 +82,12 @@ export default async function NewTicketPage(props: PageProps<"/tickets/nuevo">) 
               {PRIORITIES.map((p) => <option key={p} value={p}>{PRIORITY_LABEL[p]}</option>)}
             </Select>
             <CategorySelect tree={categories} required={categories.length > 0} />
+          </div>
+          <div>
+            <AssetSelect assets={assets} grouped={v.staff} />
+            <p className="mt-1 text-xs text-slate-500">
+              {v.staff ? "Agrupados por la persona que los tiene." : "Solo aparecen los equipos que TI le asignó. Algunas categorías lo exigen."}
+            </p>
           </div>
           <SubmitButton>Crear ticket</SubmitButton>
         </ActionForm>

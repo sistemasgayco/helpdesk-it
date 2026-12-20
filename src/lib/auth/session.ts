@@ -64,6 +64,8 @@ const sessionInclude = {
       role: true,
       mustChangePassword: true,
       mfaEnabled: true,
+      jobTitle: true,
+      canApprovePurchases: true,
     },
   },
 } as const;

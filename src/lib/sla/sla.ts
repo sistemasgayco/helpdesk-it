@@ -44,7 +44,7 @@ export async function slaMinutesForCategory(categoryId: string | null): Promise<
 /**
  * Recalcula el ANS del ticket a partir de su historial de estados.
  * El reloj corre en "Abierto" y "En progreso", se pausa en "En espera del
- * usuario" y se detiene al resolver o cerrar (y vuelve a correr si se reabre).
+ * usuario" o "En espera de repuesto" y se detiene al resolver o cerrar (y vuelve a correr si se reabre).
  */
 export async function recomputeTicketSla(ticketId: string, cfg?: BusinessHours) {
   const t = await db.ticket.findUnique({
@@ -103,7 +103,7 @@ export function slaView(
   if (t.status === "RESUELTO" || t.status === "CERRADO") {
     return { kind: "done", met: t.slaMet ?? (t.slaElapsedMinutes ?? 0) <= t.slaMinutes, elapsed: t.slaElapsedMinutes ?? 0, target: t.slaMinutes };
   }
-  if (t.status === "EN_ESPERA" || !t.slaDueAt) return { kind: "paused", elapsed: t.slaElapsedMinutes ?? 0, target: t.slaMinutes };
+  if (t.status === "EN_ESPERA" || t.status === "EN_ESPERA_REPUESTO" || !t.slaDueAt) return { kind: "paused", elapsed: t.slaElapsedMinutes ?? 0, target: t.slaMinutes };
   const overdue = now > t.slaDueAt;
   const remaining = overdue ? businessMinutesBetween(t.slaDueAt, now, cfg) : businessMinutesBetween(now, t.slaDueAt, cfg);
   return { kind: "running", remaining, overdue, dueAt: t.slaDueAt };

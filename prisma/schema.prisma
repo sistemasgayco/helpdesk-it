@@ -2,8 +2,8 @@
 // Multiempresa: casi todas las tablas cuelgan de Company (tenant).
 
 generator client {
-  provider = "prisma-client"
-  output   = "../src/generated/prisma"
+  provider            = "prisma-client"
+  output              = "../src/generated/prisma"
   importFileExtension = "ts"
 }
 
@@ -21,6 +21,7 @@ enum TicketStatus {
   ABIERTO
   EN_PROGRESO
   EN_ESPERA
+  EN_ESPERA_REPUESTO
   RESUELTO
   CERRADO
 }
@@ -45,6 +46,8 @@ enum PurchaseStatus {
   APROBADA
   RECHAZADA
   COMPRADA
+  RECIBIDA
+  CANCELADA
 }
 
 model Company {
@@ -66,14 +69,17 @@ model User {
   documentNumber String   @unique // número de documento: es el usuario para iniciar sesión
   email          String   @unique // correo de contacto
   name           String
-  passwordHash String?
-  active       Boolean  @default(true)
-  createdAt    DateTime @default(now())
+  passwordHash   String?
+  active         Boolean  @default(true)
+  createdAt      DateTime @default(now())
 
   // Rol de la persona en la plataforma:
   // - USUARIO: solo ve las empresas a las que pertenece (Membership).
   // - TECNICO y ADMINISTRADOR: personal de TI, trabaja en todas las empresas.
   role Role @default(USUARIO)
+
+  jobTitle            String? // cargo
+  canApprovePurchases Boolean @default(false) // Gerencia: aprueba compras
 
   // Seguridad
   mustChangePassword Boolean   @default(false)
@@ -86,15 +92,18 @@ model User {
   sessions      Session[]
   recoveryCodes MfaRecoveryCode[]
   ticketEvents  TicketEvent[]
-  watching      TicketWatcher[] @relation("TicketWatcher")
-  watchersAdded TicketWatcher[] @relation("TicketWatcherAddedBy")
+  watching      TicketWatcher[]   @relation("TicketWatcher")
+  watchersAdded TicketWatcher[]   @relation("TicketWatcherAddedBy")
+  techGroups    TechGroupMember[]
+  assetEvents   AssetEvent[]      @relation("AssetEventActor")
+  attachments   Attachment[]
 
   memberships       Membership[]
-  ticketsRequested  Ticket[]          @relation("TicketRequester")
-  ticketsAssigned   Ticket[]          @relation("TicketAssignee")
+  ticketsRequested  Ticket[]           @relation("TicketRequester")
+  ticketsAssigned   Ticket[]           @relation("TicketAssignee")
   comments          TicketComment[]
   assets            Asset[]
-  purchaseRequests  PurchaseRequest[] @relation("PurchaseRequester")
+  purchaseRequests  PurchaseRequest[]  @relation("PurchaseRequester")
   purchaseApprovals PurchaseApproval[]
 }
 
@@ -115,15 +124,18 @@ model Membership {
 // slaHours: ANS de solución en horas hábiles. Si la subcategoría no lo
 // define, hereda el de su categoría.
 model TicketCategory {
-  id        String           @id @default(cuid())
-  name      String
-  parentId  String?
-  slaHours  Int?
-  active    Boolean          @default(true)
-  createdAt DateTime         @default(now())
-  parent    TicketCategory?  @relation("CategoryTree", fields: [parentId], references: [id], onDelete: Restrict)
-  children  TicketCategory[] @relation("CategoryTree")
-  tickets   Ticket[]
+  id            String           @id @default(cuid())
+  name          String
+  parentId      String?
+  slaHours      Int?
+  groupId       String? // grupo de técnicos que atiende (la subcategoría hereda)
+  requiresAsset Boolean          @default(false) // pedir el elemento afectado al crear el ticket
+  active        Boolean          @default(true)
+  createdAt     DateTime         @default(now())
+  group         TechGroup?       @relation(fields: [groupId], references: [id], onDelete: SetNull)
+  parent        TicketCategory?  @relation("CategoryTree", fields: [parentId], references: [id], onDelete: Restrict)
+  children      TicketCategory[] @relation("CategoryTree")
+  tickets       Ticket[]
 
   @@index([parentId])
 }
@@ -137,7 +149,7 @@ model Setting {
 
 model Ticket {
   id          String         @id @default(cuid())
-  number      Int            // consecutivo por empresa
+  number      Int // consecutivo por empresa
   companyId   String
   title       String
   description String
@@ -147,6 +159,7 @@ model Ticket {
   requesterId String
   assigneeId  String?
   assetId     String?
+  groupId     String? // grupo de técnicos responsable
   createdAt   DateTime       @default(now())
   updatedAt   DateTime       @updatedAt
   resolvedAt  DateTime?
@@ -159,11 +172,13 @@ model Ticket {
   slaMet            Boolean? // al resolver: ¿se cumplió el ANS?
   firstResponseAt   DateTime? // primera respuesta o toma por parte de TI
 
-  company   Company         @relation(fields: [companyId], references: [id], onDelete: Cascade)
-  category  TicketCategory? @relation(fields: [categoryId], references: [id])
-  requester User            @relation("TicketRequester", fields: [requesterId], references: [id])
-  assignee  User?           @relation("TicketAssignee", fields: [assigneeId], references: [id])
-  asset     Asset?          @relation(fields: [assetId], references: [id])
+  company   Company           @relation(fields: [companyId], references: [id], onDelete: Cascade)
+  category  TicketCategory?   @relation(fields: [categoryId], references: [id])
+  requester User              @relation("TicketRequester", fields: [requesterId], references: [id])
+  assignee  User?             @relation("TicketAssignee", fields: [assigneeId], references: [id])
+  asset     Asset?            @relation(fields: [assetId], references: [id])
+  group     TechGroup?        @relation(fields: [groupId], references: [id], onDelete: SetNull)
+  purchases PurchaseRequest[]
   comments  TicketComment[]
   events    TicketEvent[]
   watchers  TicketWatcher[]
@@ -196,6 +211,9 @@ enum TicketEventType {
   ASIGNACION
   CATEGORIA
   OBSERVADOR
+  ELEMENTO
+  GRUPO
+  COMPRA
 }
 
 // Historial de cambios de un ticket (quién cambió qué y cuándo).
@@ -227,42 +245,128 @@ model TicketComment {
 }
 
 model Asset {
-  id           String      @id @default(cuid())
-  companyId    String
-  assetTag     String      // código de inventario / placa
-  type         String      // portátil, monitor, impresora, licencia...
-  brand        String?
-  model        String?
-  serialNumber String?
-  status       AssetStatus @default(EN_BODEGA)
-  assignedToId String?
-  purchaseDate DateTime?
-  cost         Decimal?    @db.Decimal(14, 2)
-  notes        String?
-  createdAt    DateTime    @default(now())
+  id                String      @id @default(cuid())
+  companyId         String
+  assetTag          String // código de inventario / placa
+  type              String // portátil, monitor, impresora, licencia...
+  brand             String?
+  model             String?
+  serialNumber      String?
+  status            AssetStatus @default(EN_BODEGA)
+  assignedToId      String?
+  location          String? // sede u oficina
+  supplier          String?
+  purchaseDate      DateTime?
+  warrantyUntil     DateTime?
+  cost              Decimal?    @db.Decimal(14, 2)
+  notes             String?
+  purchaseRequestId String? // compra de la que salió
+  createdAt         DateTime    @default(now())
+  updatedAt         DateTime    @updatedAt
 
-  company    Company  @relation(fields: [companyId], references: [id], onDelete: Cascade)
-  assignedTo User?    @relation(fields: [assignedToId], references: [id])
-  tickets    Ticket[]
+  company         Company          @relation(fields: [companyId], references: [id], onDelete: Cascade)
+  assignedTo      User?            @relation(fields: [assignedToId], references: [id])
+  purchaseRequest PurchaseRequest? @relation(fields: [purchaseRequestId], references: [id], onDelete: SetNull)
+  tickets         Ticket[]
+  events          AssetEvent[]
 
   @@unique([companyId, assetTag])
+  @@index([assignedToId])
+  @@index([companyId, status])
+}
+
+enum AssetEventType {
+  CREADO
+  ASIGNADO
+  DEVUELTO
+  ESTADO
+  EDITADO
+}
+
+// Historial de cada elemento: quién lo tuvo y qué le pasó.
+model AssetEvent {
+  id        String         @id @default(cuid())
+  assetId   String
+  actorId   String
+  type      AssetEventType
+  fromValue String?
+  toValue   String?
+  note      String?
+  createdAt DateTime       @default(now())
+  asset     Asset          @relation(fields: [assetId], references: [id], onDelete: Cascade)
+  actor     User           @relation("AssetEventActor", fields: [actorId], references: [id])
+
+  @@index([assetId, createdAt])
+}
+
+// Grupos de técnicos (por ejemplo: Soporte, Redes, Desarrollo).
+model TechGroup {
+  id          String            @id @default(cuid())
+  name        String            @unique
+  description String?
+  active      Boolean           @default(true)
+  createdAt   DateTime          @default(now())
+  members     TechGroupMember[]
+  categories  TicketCategory[]
+  tickets     Ticket[]
+}
+
+model TechGroupMember {
+  groupId   String
+  userId    String
+  createdAt DateTime  @default(now())
+  group     TechGroup @relation(fields: [groupId], references: [id], onDelete: Cascade)
+  user      User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@id([groupId, userId])
+  @@index([userId])
+}
+
+enum PurchaseKind {
+  REPUESTO // repuesto para un ticket
+  COMPRA // compra de un elemento nuevo
 }
 
 model PurchaseRequest {
-  id            String         @id @default(cuid())
-  companyId     String
-  requesterId   String
-  title         String
-  justification String
-  items         Json           // [{ descripcion, cantidad, valorUnitario }]
-  total         Decimal        @db.Decimal(14, 2)
-  status        PurchaseStatus @default(BORRADOR)
-  createdAt     DateTime       @default(now())
-  updatedAt     DateTime       @updatedAt
+  id              String         @id @default(cuid())
+  number          Int            @unique @default(autoincrement()) // consecutivo global de compras
+  companyId       String
+  requesterId     String
+  ticketId        String?
+  kind            PurchaseKind   @default(COMPRA)
+  title           String
+  justification   String
+  supplier        String?
+  total           Decimal        @default(0) @db.Decimal(14, 2)
+  status          PurchaseStatus @default(BORRADOR)
+  submittedAt     DateTime?
+  decidedAt       DateTime?
+  purchasedAt     DateTime?
+  receivedAt      DateTime?
+  selectedQuoteId String? // cotización elegida por Gerencia
+  createdAt       DateTime       @default(now())
+  updatedAt       DateTime       @updatedAt
 
-  company   Company            @relation(fields: [companyId], references: [id], onDelete: Cascade)
-  requester User               @relation("PurchaseRequester", fields: [requesterId], references: [id])
-  approvals PurchaseApproval[]
+  company     Company            @relation(fields: [companyId], references: [id], onDelete: Cascade)
+  requester   User               @relation("PurchaseRequester", fields: [requesterId], references: [id])
+  ticket      Ticket?            @relation(fields: [ticketId], references: [id], onDelete: SetNull)
+  items       PurchaseItem[]
+  approvals   PurchaseApproval[]
+  attachments Attachment[]
+  assets      Asset[]
+
+  @@index([companyId, status])
+  @@index([ticketId])
+}
+
+model PurchaseItem {
+  id          String          @id @default(cuid())
+  requestId   String
+  description String
+  quantity    Int
+  unitPrice   Decimal         @db.Decimal(14, 2)
+  assetType   String? // si al recibirlo entra al inventario, con qué tipo
+  request     PurchaseRequest @relation(fields: [requestId], references: [id], onDelete: Cascade)
 }
 
 model PurchaseApproval {
@@ -274,6 +378,30 @@ model PurchaseApproval {
   decidedAt  DateTime        @default(now())
   request    PurchaseRequest @relation(fields: [requestId], references: [id], onDelete: Cascade)
   approver   User            @relation(fields: [approverId], references: [id])
+}
+
+enum AttachmentKind {
+  COTIZACION
+  FACTURA
+  OTRO
+}
+
+// Archivos subidos. Se guardan fuera de la carpeta pública y solo se
+// descargan por /api/archivos/[id], que comprueba permisos.
+model Attachment {
+  id                String           @id @default(cuid())
+  purchaseRequestId String?
+  kind              AttachmentKind   @default(OTRO)
+  fileName          String
+  mimeType          String
+  size              Int
+  storageKey        String           @unique
+  uploadedById      String
+  createdAt         DateTime         @default(now())
+  purchaseRequest   PurchaseRequest? @relation(fields: [purchaseRequestId], references: [id], onDelete: Cascade)
+  uploadedBy        User             @relation(fields: [uploadedById], references: [id])
+
+  @@index([purchaseRequestId])
 }
 
 // ---------------------------------------------------------------------------

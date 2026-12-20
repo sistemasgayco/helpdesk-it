@@ -7,15 +7,17 @@ export const metadata = { title: "Administración · Helpdesk IT" };
 
 export default async function AdminHome() {
   await requireAdmin();
-  const [companies, users, staff, pendingMfa] = await Promise.all([
+  const [companies, users, staff, pendingMfa, groups] = await Promise.all([
     db.company.count({ where: { active: true } }),
     db.user.count({ where: { active: true, role: "USUARIO" } }),
     db.user.count({ where: { active: true, role: { in: ["TECNICO", "ADMINISTRADOR"] } } }),
     db.user.count({ where: { active: true, mfaEnabled: false } }),
+    db.techGroup.count({ where: { active: true } }),
   ]);
   const cards = [
     { href: "/admin/empresas", title: "Empresas", text: "Crear, editar, activar o desactivar empresas.", stat: `${companies} activas` },
     { href: "/admin/usuarios", title: "Usuarios y roles", text: "Crear usuarios, asignar rol y empresas, restablecer acceso, desactivar cuentas.", stat: `${users} usuarios · ${staff} de TI` },
+    { href: "/admin/grupos", title: "Grupos de técnicos", text: "Equipos de TI que reciben automáticamente los tickets de cada categoría.", stat: `${groups} grupos activos` },
     { href: "/admin/categorias", title: "Categorías y ANS", text: "Categorías, subcategorías y tiempo de solución de cada una.", stat: "Comunes a todas las empresas" },
     { href: "/admin/horario", title: "Horario de atención", text: "Días, horas y festivos que cuentan para el ANS.", stat: "Hora de Colombia" },
     { href: "/admin/auditoria", title: "Auditoría", text: "Inicios de sesión, bloqueos y cambios administrativos.", stat: pendingMfa ? `${pendingMfa} sin MFA configurado` : "Todos con MFA" },

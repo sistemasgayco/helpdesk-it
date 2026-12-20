@@ -1,0 +1,178 @@
+"use server";
+// Inventario tecnológico. Solo el personal de TI registra, edita, asigna o
+// devuelve elementos; cada movimiento queda en el historial del elemento.
+import { revalidatePath } from "next/cache";
+import { redirect } from "next/navigation";
+import { db } from "@/lib/db";
+import { audit } from "@/lib/audit";
+import { isStaff, requireUser } from "@/lib/auth/dal";
+import type { FormState } from "@/lib/auth/actions";
+import type { AssetStatus } from "@/generated/prisma/client";
+import { ASSET_STATUS_LABEL, parseAssetStatus } from "./labels";
+
+function str(fd: FormData, name: string, max = 200): string {
+  const v = fd.get(name);
+  return typeof v === "string" ? v.trim().slice(0, max) : "";
+}
+
+async function requireStaff() {
+  const s = await requireUser();
+  if (!isStaff(s.user.role)) redirect("/panel?sin-permiso=1");
+  return s.user;
+}
+
+function parseDate(v: string): Date | null | "invalid" {
+  if (!v) return null;
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(v)) return "invalid";
+  const d = new Date(`${v}T12:00:00-05:00`);
+  return isNaN(d.getTime()) ? "invalid" : d;
+}
+
+function parseMoney(v: string): number | null | "invalid" {
+  if (!v) return null;
+  const n = Number(v);
+  return Number.isFinite(n) && n >= 0 && n < 1e12 ? Math.round(n * 100) / 100 : "invalid";
+}
+
+/** Persona que puede tener un elemento de esa empresa: usuario de la empresa o personal de TI. */
+async function validHolder(userId: string, companyId: string) {
+  return db.user.findFirst({
+    where: { id: userId, active: true, OR: [{ role: { in: ["TECNICO", "ADMINISTRADOR"] } }, { memberships: { some: { companyId } } }] },
+    select: { id: true, name: true },
+  });
+}
+
+type AssetFields = {
+  assetTag: string; type: string; brand: string | null; model: string | null; serialNumber: string | null;
+  location: string | null; supplier: string | null; purchaseDate: Date | null; warrantyUntil: Date | null; cost: number | null; notes: string | null;
+};
+
+function readFields(fd: FormData): AssetFields | { error: string } {
+  const assetTag = str(fd, "assetTag", 40).toUpperCase();
+  const type = str(fd, "type", 60);
+  const purchaseDate = parseDate(str(fd, "purchaseDate", 10));
+  const warrantyUntil = parseDate(str(fd, "warrantyUntil", 10));
+  const cost = parseMoney(str(fd, "cost", 20));
+  if (!/^[A-Z0-9][A-Z0-9._/-]{0,39}$/.test(assetTag)) return { error: "Código de inventario no válido (letras, números, - . / _)." };
+  if (type.length < 2) return { error: "Indique el tipo de elemento." };
+  if (purchaseDate === "invalid" || warrantyUntil === "invalid") return { error: "Fecha no válida." };
+  if (cost === "invalid") return { error: "Costo no válido." };
+  return {
+    assetTag, type,
+    brand: str(fd, "brand", 60) || null,
+    model: str(fd, "model", 80) || null,
+    serialNumber: str(fd, "serialNumber", 80) || null,
+    location: str(fd, "location", 120) || null,
+    supplier: str(fd, "supplier", 120) || null,
+    purchaseDate, warrantyUntil, cost,
+    notes: str(fd, "notes", 2000) || null,
+  };
+}
+
+export async function createAssetAction(_prev: FormState, fd: FormData): Promise<FormState> {
+  const user = await requireStaff();
+  const companyId = str(fd, "companyId", 40);
+  if (!(await db.company.findFirst({ where: { id: companyId, active: true }, select: { id: true } }))) return { error: "Elija una empresa activa." };
+  const f = readFields(fd);
+  if ("error" in f) return f;
+  if (await db.asset.findUnique({ where: { companyId_assetTag: { companyId, assetTag: f.assetTag } }, select: { id: true } })) {
+    return { error: `Ya existe un elemento con el código ${f.assetTag} en esta empresa.` };
+  }
+
+  // Compra de la que proviene (opcional): debe ser de la misma empresa y estar comprada o recibida.
+  const purchaseRequestId = str(fd, "purchaseRequestId", 40) || null;
+  if (purchaseRequestId && !(await db.purchaseRequest.findFirst({ where: { id: purchaseRequestId, companyId, status: { in: ["COMPRADA", "RECIBIDA"] } } }))) {
+    return { error: "La compra indicada no es válida para esta empresa." };
+  }
+
+  const holderId = str(fd, "assignedToId", 40) || null;
+  const holder = holderId ? await validHolder(holderId, companyId) : null;
+  if (holderId && !holder) return { error: "Esa persona no pertenece a la empresa." };
+
+  const asset = await db.$transaction(async (tx) => {
+    const a = await tx.asset.create({
+      data: { ...f, companyId, purchaseRequestId, assignedToId: holder?.id ?? null, status: holder ? "EN_USO" : "EN_BODEGA" },
+    });
+    await tx.assetEvent.create({ data: { assetId: a.id, actorId: user.id, type: "CREADO", toValue: f.assetTag } });
+    if (holder) await tx.assetEvent.create({ data: { assetId: a.id, actorId: user.id, type: "ASIGNADO", toValue: holder.name } });
+    return a;
+  });
+  await audit({ action: "asset.created", actorId: user.id, companyId, targetId: asset.id, detail: { assetTag: f.assetTag, holderId } });
+  if (purchaseRequestId) {
+    revalidatePath(`/compras/${purchaseRequestId}`);
+    return { ok: `Elemento ${f.assetTag} registrado en el inventario.` };
+  }
+  redirect(`/inventario/${asset.id}`);
+}
+
+export async function updateAssetAction(_prev: FormState, fd: FormData): Promise<FormState> {
+  const user = await requireStaff();
+  const asset = await db.asset.findUnique({ where: { id: str(fd, "assetId", 40) } });
+  if (!asset) return { error: "Elemento no encontrado." };
+  const f = readFields(fd);
+  if ("error" in f) return f;
+  if (f.assetTag !== asset.assetTag && (await db.asset.findUnique({ where: { companyId_assetTag: { companyId: asset.companyId, assetTag: f.assetTag } } }))) {
+    return { error: `Ya existe otro elemento con el código ${f.assetTag}.` };
+  }
+  const changed = (Object.keys(f) as (keyof AssetFields)[]).filter((k) => String(f[k] ?? "") !== String(asset[k] ?? ""));
+  if (changed.length === 0) return { ok: "No hubo cambios." };
+  await db.$transaction([
+    db.asset.update({ where: { id: asset.id }, data: f }),
+    db.assetEvent.create({ data: { assetId: asset.id, actorId: user.id, type: "EDITADO", note: `Campos: ${changed.join(", ")}` } }),
+  ]);
+  await audit({ action: "asset.updated", actorId: user.id, companyId: asset.companyId, targetId: asset.id, detail: { changed } });
+  revalidatePath(`/inventario/${asset.id}`);
+  return { ok: "Elemento actualizado." };
+}
+
+export async function assignAssetAction(_prev: FormState, fd: FormData): Promise<FormState> {
+  const user = await requireStaff();
+  const asset = await db.asset.findUnique({ where: { id: str(fd, "assetId", 40) }, include: { assignedTo: { select: { name: true } } } });
+  if (!asset) return { error: "Elemento no encontrado." };
+  if (asset.status === "DADO_DE_BAJA") return { error: "El elemento está dado de baja." };
+  const holder = await validHolder(str(fd, "userId", 40), asset.companyId);
+  if (!holder) return { error: "Esa persona no pertenece a la empresa del elemento." };
+  if (holder.id === asset.assignedToId) return { error: "Ya lo tiene asignado." };
+  const note = str(fd, "note", 500) || null;
+  await db.$transaction([
+    db.asset.update({ where: { id: asset.id }, data: { assignedToId: holder.id, status: "EN_USO" } }),
+    db.assetEvent.create({ data: { assetId: asset.id, actorId: user.id, type: "ASIGNADO", fromValue: asset.assignedTo?.name ?? null, toValue: holder.name, note } }),
+  ]);
+  await audit({ action: "asset.assigned", actorId: user.id, companyId: asset.companyId, targetId: asset.id, detail: { to: holder.id } });
+  revalidatePath(`/inventario/${asset.id}`);
+  return { ok: `Asignado a ${holder.name}.` };
+}
+
+export async function returnAssetAction(_prev: FormState, fd: FormData): Promise<FormState> {
+  const user = await requireStaff();
+  const asset = await db.asset.findUnique({ where: { id: str(fd, "assetId", 40) }, include: { assignedTo: { select: { name: true } } } });
+  if (!asset?.assignedToId) return { error: "El elemento no está asignado." };
+  const to: AssetStatus = parseAssetStatus(str(fd, "status", 20)) ?? "EN_BODEGA";
+  if (to === "EN_USO") return { error: "Elija a dónde vuelve el elemento." };
+  const note = str(fd, "note", 500) || null;
+  await db.$transaction([
+    db.asset.update({ where: { id: asset.id }, data: { assignedToId: null, status: to } }),
+    db.assetEvent.create({ data: { assetId: asset.id, actorId: user.id, type: "DEVUELTO", fromValue: asset.assignedTo?.name ?? null, toValue: ASSET_STATUS_LABEL[to], note } }),
+  ]);
+  await audit({ action: "asset.returned", actorId: user.id, companyId: asset.companyId, targetId: asset.id, detail: { status: to } });
+  revalidatePath(`/inventario/${asset.id}`);
+  return { ok: "Devolución registrada." };
+}
+
+export async function changeAssetStatusAction(_prev: FormState, fd: FormData): Promise<FormState> {
+  const user = await requireStaff();
+  const asset = await db.asset.findUnique({ where: { id: str(fd, "assetId", 40) } });
+  if (!asset) return { error: "Elemento no encontrado." };
+  const to = parseAssetStatus(str(fd, "status", 20));
+  if (!to || to === asset.status) return { error: "Elija un estado diferente." };
+  if (to === "EN_USO" && !asset.assignedToId) return { error: "Para ponerlo «En uso», asígnelo a una persona." };
+  if (to === "DADO_DE_BAJA" && asset.assignedToId) return { error: "Primero registre la devolución del elemento." };
+  const note = str(fd, "note", 500) || null;
+  await db.$transaction([
+    db.asset.update({ where: { id: asset.id }, data: { status: to } }),
+    db.assetEvent.create({ data: { assetId: asset.id, actorId: user.id, type: "ESTADO", fromValue: ASSET_STATUS_LABEL[asset.status], toValue: ASSET_STATUS_LABEL[to], note } }),
+  ]);
+  await audit({ action: "asset.updated", actorId: user.id, companyId: asset.companyId, targetId: asset.id, detail: { status: to } });
+  revalidatePath(`/inventario/${asset.id}`);
+  return { ok: "Estado actualizado." };
+}
