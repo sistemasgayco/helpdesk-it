@@ -27,8 +27,8 @@ export default async function CompaniesPage() {
           <SubmitButton>Crear empresa</SubmitButton>
         </ActionForm>
       </Card>
-      <Card className="overflow-x-auto p-0">
-        <table className="w-full text-left text-sm">
+      <Card className="overflow-x-auto p-0 sm:p-0">
+        <table className="rtable w-full text-left text-sm">
           <thead className="bg-slate-50 text-xs uppercase text-slate-500">
             <tr>
               <th className="px-4 py-3">Empresa</th>
@@ -41,7 +41,7 @@ export default async function CompaniesPage() {
           <tbody className="divide-y">
             {companies.map((c) => (
               <tr key={c.id}>
-                <td className="px-4 py-3">
+                <td data-label="Empresa" className="px-4 py-3">
                   <p className="font-medium">{c.name}</p>
                   <details className="mt-1">
                     <summary className="cursor-pointer text-xs text-blue-700">Editar</summary>
@@ -53,9 +53,9 @@ export default async function CompaniesPage() {
                     </ActionForm>
                   </details>
                 </td>
-                <td className="px-4 py-3 text-slate-600">{c.taxId ?? "—"}</td>
-                <td className="px-4 py-3">{c._count.memberships}</td>
-                <td className="px-4 py-3"><Badge>{c.active ? "Activa" : "Inactiva"}</Badge></td>
+                <td data-label="NIT" className="px-4 py-3 text-slate-600">{c.taxId ?? "—"}</td>
+                <td data-label="Usuarios finales" className="px-4 py-3">{c._count.memberships}</td>
+                <td data-label="Estado" className="px-4 py-3"><Badge>{c.active ? "Activa" : "Inactiva"}</Badge></td>
                 <td className="px-4 py-3">
                   <ActionForm action={toggleCompanyAction} className="space-y-2">
                     <input type="hidden" name="companyId" value={c.id} />

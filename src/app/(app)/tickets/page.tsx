@@ -81,28 +81,28 @@ export default async function TicketsPage(props: PageProps<"/tickets">) {
 
       <form method="get" className="flex flex-wrap items-end gap-3">
         {v.staff && (
-          <div className="w-48">
+          <div className="w-full sm:w-48">
             <Select label="Empresa" name="empresa" defaultValue={empresa}>
               <option value="">Todas</option>
               {companies.map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}
             </Select>
           </div>
         )}
-        <div className="w-48">
+        <div className="w-full sm:w-48">
           <Select label="Estado" name="estado" defaultValue={estado}>
             <option value="abiertos">Abiertos (sin resolver)</option>
             <option value="todos">Todos</option>
             {STATUSES.map((s) => <option key={s} value={s}>{STATUS_LABEL[s]}</option>)}
           </Select>
         </div>
-        <div className="w-36">
+        <div className="w-full sm:w-36">
           <Select label="Prioridad" name="prioridad" defaultValue={prioridad ?? ""}>
             <option value="">Todas</option>
             {PRIORITIES.map((p) => <option key={p} value={p}>{PRIORITY_LABEL[p]}</option>)}
           </Select>
         </div>
         {v.staff && (
-          <div className="w-44">
+          <div className="w-full sm:w-44">
             <Select label="Asignación" name="asignacion" defaultValue={asignacion}>
               <option value="">Todos</option>
               <option value="mios">Asignados a mí</option>
@@ -110,15 +110,15 @@ export default async function TicketsPage(props: PageProps<"/tickets">) {
             </Select>
           </div>
         )}
-        <div className="w-56"><Field label="Buscar" name="q" defaultValue={q} placeholder="Número o título" /></div>
+        <div className="w-full sm:w-56"><Field label="Buscar" name="q" defaultValue={q} placeholder="Número o título" /></div>
         <Button type="submit" variant="secondary">Filtrar</Button>
       </form>
 
-      <Card className="overflow-x-auto p-0">
+      <Card className="overflow-x-auto p-0 sm:p-0">
         {tickets.length === 0 ? (
           <p className="p-6 text-sm text-slate-600">No hay tickets con estos filtros.</p>
         ) : (
-          <table className="w-full text-left text-sm">
+          <table className="rtable w-full text-left text-sm">
             <thead className="bg-slate-50 text-xs uppercase text-slate-500">
               <tr>
                 <th className="px-4 py-3">#</th>
@@ -134,14 +134,14 @@ export default async function TicketsPage(props: PageProps<"/tickets">) {
             <tbody className="divide-y">
               {tickets.map((t) => (
                 <tr key={t.id} className="hover:bg-slate-50">
-                  <td className="px-4 py-3 text-slate-500">{t.number}</td>
-                  <td className="px-4 py-3"><Link href={`/tickets/${t.id}`} className="font-medium text-blue-700 hover:underline">{t.title}</Link></td>
-                  {showCompany && <td className="px-4 py-3">{t.company.name}</td>}
-                  {v.staff && <td className="px-4 py-3">{t.requester.name}</td>}
-                  <td className="px-4 py-3"><PriorityBadge priority={t.priority} /></td>
-                  <td className="px-4 py-3"><StatusBadge status={t.status} /></td>
-                  <td className="px-4 py-3 text-slate-600">{t.assignee?.name ?? "—"}</td>
-                  <td className="whitespace-nowrap px-4 py-3 text-slate-500">{fmt.format(t.updatedAt)}</td>
+                  <td className="px-4 py-3 text-slate-500 max-md:hidden">{t.number}</td>
+                  <td data-label="Título" className="px-4 py-3"><Link href={`/tickets/${t.id}`} className="font-medium text-blue-700 hover:underline"><span className="text-slate-400 md:hidden">#{t.number} </span>{t.title}</Link></td>
+                  {showCompany && <td data-label="Empresa" className="px-4 py-3">{t.company.name}</td>}
+                  {v.staff && <td data-label="Solicitante" className="px-4 py-3">{t.requester.name}</td>}
+                  <td data-label="Prioridad" className="px-4 py-3"><PriorityBadge priority={t.priority} /></td>
+                  <td data-label="Estado" className="px-4 py-3"><StatusBadge status={t.status} /></td>
+                  <td data-label="Asignado" className="px-4 py-3 text-slate-600">{t.assignee?.name ?? "—"}</td>
+                  <td data-label="Actualizado" className="whitespace-nowrap px-4 py-3 text-slate-500">{fmt.format(t.updatedAt)}</td>
                 </tr>
               ))}
             </tbody>

@@ -53,8 +53,8 @@ export default async function AuditPage() {
         <h1 className="text-2xl font-bold">Auditoría de seguridad</h1>
         <p className="text-slate-600">Últimos 300 eventos de toda la plataforma.</p>
       </div>
-      <Card className="overflow-x-auto p-0">
-        <table className="w-full text-left text-sm">
+      <Card className="overflow-x-auto p-0 sm:p-0">
+        <table className="rtable w-full text-left text-sm">
           <thead className="bg-slate-50 text-xs uppercase text-slate-500">
             <tr>
               <th className="px-4 py-3">Fecha</th>
@@ -67,11 +67,11 @@ export default async function AuditPage() {
           <tbody className="divide-y">
             {logs.map((l) => (
               <tr key={l.id}>
-                <td className="whitespace-nowrap px-4 py-2 text-slate-600">{fmt.format(l.createdAt)}</td>
-                <td className="px-4 py-2">{l.actorId ? users.get(l.actorId) ?? "—" : "—"}</td>
-                <td className="px-4 py-2">{LABELS[l.action] ?? l.action}</td>
-                <td className="px-4 py-2 text-slate-600">{l.targetId ? users.get(l.targetId) ?? "—" : ""}</td>
-                <td className="px-4 py-2 text-slate-600">{l.companyId ? companyNames.get(l.companyId) ?? "—" : ""}</td>
+                <td data-label="Fecha" className="whitespace-nowrap px-4 py-2 text-slate-600">{fmt.format(l.createdAt)}</td>
+                <td data-label="Quién" className="px-4 py-2">{l.actorId ? users.get(l.actorId) ?? "—" : "—"}</td>
+                <td data-label="Evento" className="px-4 py-2">{LABELS[l.action] ?? l.action}</td>
+                <td data-label="Sobre" className="px-4 py-2 text-slate-600">{l.targetId ? users.get(l.targetId) ?? "—" : ""}</td>
+                <td data-label="Empresa" className="px-4 py-2 text-slate-600">{l.companyId ? companyNames.get(l.companyId) ?? "—" : ""}</td>
               </tr>
             ))}
           </tbody>

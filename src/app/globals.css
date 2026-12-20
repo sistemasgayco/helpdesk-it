@@ -5,6 +5,49 @@
   --font-mono: var(--font-geist-mono);
 }
 
+html {
+  -webkit-text-size-adjust: 100%;
+  text-size-adjust: 100%;
+}
+
 body {
   @apply bg-slate-50 text-slate-900 font-sans;
 }
+
+/* Pantallas grandes (monitores amplios y Smart TV): todo se agranda en
+   proporción, porque los tamaños de Tailwind están en rem. */
+@media (min-width: 1920px) {
+  html { font-size: 112.5%; }
+}
+@media (min-width: 2560px) {
+  html { font-size: 137.5%; }
+}
+@media (min-width: 3500px) {
+  html { font-size: 175%; }
+}
+
+/* Tablas adaptables: en pantallas pequeñas cada fila se muestra como una
+   tarjeta y cada celda lleva su título (atributo data-label). */
+@media (max-width: 767px) {
+  .rtable thead { display: none; }
+  .rtable,
+  .rtable tbody,
+  .rtable tr,
+  .rtable td { display: block; width: 100%; }
+  .rtable tr { padding: 0.75rem 1rem; border-bottom: 1px solid var(--color-slate-200); }
+  .rtable td { padding: 0.3rem 0; }
+  .rtable td[data-label]::before {
+    content: attr(data-label);
+    display: block;
+    font-size: 0.7rem;
+    font-weight: 500;
+    letter-spacing: 0.03em;
+    text-transform: uppercase;
+    color: var(--color-slate-500);
+  }
+  .rtable td:empty { display: none; }
+}
+
+/* Menú desplegable del celular: oculta el triángulo de <summary>. */
+.menu-toggle::-webkit-details-marker { display: none; }
+.menu-toggle { list-style: none; }

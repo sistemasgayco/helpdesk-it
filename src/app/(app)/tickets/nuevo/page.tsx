@@ -70,7 +70,7 @@ export default async function NewTicketPage(props: PageProps<"/tickets/nuevo">) 
               maxLength={10000}
               rows={7}
               placeholder="¿Qué pasa? ¿Desde cuándo? ¿Qué equipo o programa? ¿Algún mensaje de error?"
-              className="mt-1 block w-full rounded-lg border border-slate-300 px-3 py-2 text-sm shadow-sm focus:border-blue-600 focus:outline-none focus:ring-2 focus:ring-blue-600/20"
+              className="mt-1 block w-full rounded-lg border border-slate-300 px-3 py-2 text-base shadow-sm sm:text-sm focus:border-blue-600 focus:outline-none focus:ring-2 focus:ring-blue-600/20"
             />
           </label>
           <div className="grid gap-4 sm:grid-cols-2">

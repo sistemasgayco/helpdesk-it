@@ -2,6 +2,7 @@ import Link from "next/link";
 import { requireUser, getCompanyContext, isStaff, ROLE_LABEL } from "@/lib/auth/dal";
 import { logoutAction } from "@/lib/auth/actions";
 import { Button } from "@/components/ui";
+import { MobileMenu } from "@/components/mobile-menu";
 
 export default async function AppLayout({ children }: LayoutProps<"/">) {
   const s = await requireUser();
@@ -16,37 +17,61 @@ export default async function AppLayout({ children }: LayoutProps<"/">) {
     { href: "/cuenta", label: "Mi cuenta", show: true },
   ].filter((n) => n.show);
 
+  const scope = staff ? (
+    <span className="rounded-md bg-slate-100 px-3 py-1.5 text-slate-600">Todas las empresas · {ROLE_LABEL[s.user.role]}</span>
+  ) : ctx ? (
+    <Link href="/empresa" className="rounded-md border border-slate-200 px-3 py-1.5 hover:bg-slate-50" title="Cambiar de empresa">
+      {ctx.company.name} · <span className="text-slate-500">{ROLE_LABEL[ctx.role]}</span>
+      <span className="ml-1 text-xs text-blue-700">cambiar</span>
+    </Link>
+  ) : (
+    <Link href="/empresa" className="text-blue-700 hover:underline">Elegir empresa</Link>
+  );
+
+  const logout = (
+    <form action={logoutAction}>
+      <Button type="submit" variant="secondary" className="w-full md:w-auto">Salir</Button>
+    </form>
+  );
+
   return (
-    <div className="min-h-screen">
-      <header className="border-b border-slate-200 bg-white">
-        <div className="mx-auto flex max-w-6xl flex-wrap items-center gap-4 px-6 py-3">
+    <div className="min-h-dvh">
+      <header className="sticky top-0 z-10 border-b border-slate-200 bg-white">
+        <div className="relative mx-auto flex max-w-7xl min-[1800px]:max-w-[92vw] items-center gap-4 px-4 py-3 sm:px-6">
           <Link href="/panel" className="font-bold text-blue-700">Helpdesk IT</Link>
-          <nav className="flex flex-wrap gap-1 text-sm">
+
+          {/* Escritorio, tablet horizontal y TV */}
+          <nav className="hidden gap-1 text-sm md:flex">
             {nav.map((n) => (
               <Link key={n.href} href={n.href} className="rounded-md px-3 py-1.5 text-slate-700 hover:bg-slate-100">
                 {n.label}
               </Link>
             ))}
           </nav>
-          <div className="ml-auto flex items-center gap-3 text-sm">
-            {staff ? (
-              <span className="rounded-md bg-slate-100 px-3 py-1.5 text-slate-600">Todas las empresas · {ROLE_LABEL[s.user.role]}</span>
-            ) : ctx ? (
-              <Link href="/empresa" className="rounded-md border border-slate-200 px-3 py-1.5 hover:bg-slate-50" title="Cambiar de empresa">
-                {ctx.company.name} · <span className="text-slate-500">{ROLE_LABEL[ctx.role]}</span>
-                <span className="ml-1 text-xs text-blue-700">cambiar</span>
-              </Link>
-            ) : (
-              <Link href="/empresa" className="text-blue-700 hover:underline">Elegir empresa</Link>
-            )}
-            <span className="hidden text-slate-600 sm:inline">{s.user.name}</span>
-            <form action={logoutAction}>
-              <Button type="submit" variant="secondary">Salir</Button>
-            </form>
+          <div className="ml-auto hidden items-center gap-3 text-sm md:flex">
+            {scope}
+            <span className="hidden text-slate-600 lg:inline">{s.user.name}</span>
+            {logout}
+          </div>
+
+          {/* Celular y tablet vertical */}
+          <div className="ml-auto md:hidden">
+            <MobileMenu>
+              <p className="pb-2 text-sm font-medium text-slate-800">{s.user.name}</p>
+              <div className="pb-3 text-sm">{scope}</div>
+              <nav className="flex flex-col border-t border-slate-100 py-2">
+                {nav.map((n) => (
+                  <Link key={n.href} href={n.href} className="rounded-md px-2 py-3 text-base text-slate-800 hover:bg-slate-100">
+                    {n.label}
+                  </Link>
+                ))}
+              </nav>
+              {logout}
+            </MobileMenu>
           </div>
         </div>
       </header>
-      <main className="mx-auto max-w-6xl px-6 py-8">{children}</main>
+      <main className="mx-auto max-w-7xl min-[1800px]:max-w-[92vw] px-4 py-6 sm:px-6 sm:py-8">{children}</main>
     </div>
   );
 }

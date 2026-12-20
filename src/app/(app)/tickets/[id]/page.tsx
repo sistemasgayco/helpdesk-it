@@ -25,7 +25,7 @@ function eventText(type: string, from: string | null, to: string | null): string
 }
 
 const textareaCls =
-  "mt-1 block w-full rounded-lg border border-slate-300 px-3 py-2 text-sm shadow-sm focus:border-blue-600 focus:outline-none focus:ring-2 focus:ring-blue-600/20";
+  "mt-1 block w-full rounded-lg border border-slate-300 px-3 py-2 text-base shadow-sm sm:text-sm focus:border-blue-600 focus:outline-none focus:ring-2 focus:ring-blue-600/20";
 
 export default async function TicketPage(props: PageProps<"/tickets/[id]">) {
   const v = await requireTicketViewer();
@@ -54,7 +54,7 @@ export default async function TicketPage(props: PageProps<"/tickets/[id]">) {
   const closed = ticket.status === "CERRADO";
 
   return (
-    <div className="grid gap-6 lg:grid-cols-3">
+    <div className="grid gap-6 lg:grid-cols-3 [&>*]:min-w-0">
       <div className="space-y-6 lg:col-span-2">
         <div>
           <Link href="/tickets" className="text-sm text-blue-700 hover:underline">← Tickets</Link>

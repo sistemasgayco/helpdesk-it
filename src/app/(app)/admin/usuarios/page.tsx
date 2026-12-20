@@ -83,8 +83,8 @@ export default async function UsersPage(props: PageProps<"/admin/usuarios">) {
       </Card>
 
       <form className="flex flex-wrap items-end gap-3" method="get">
-        <div className="w-64"><Field label="Buscar" name="q" defaultValue={q} placeholder="Nombre, documento o correo" /></div>
-        <div className="w-64">
+        <div className="w-full sm:w-64"><Field label="Buscar" name="q" defaultValue={q} placeholder="Nombre, documento o correo" /></div>
+        <div className="w-full sm:w-64">
           <Select label="Mostrar" name="empresa" defaultValue={empresa}>
             <option value="">Todos</option>
             <option value="ti">Solo personal de TI</option>
@@ -94,8 +94,8 @@ export default async function UsersPage(props: PageProps<"/admin/usuarios">) {
         <Button type="submit" variant="secondary">Filtrar</Button>
       </form>
 
-      <Card className="overflow-x-auto p-0">
-        <table className="w-full text-left text-sm">
+      <Card className="overflow-x-auto p-0 sm:p-0">
+        <table className="rtable w-full text-left text-sm">
           <thead className="bg-slate-50 text-xs uppercase text-slate-500">
             <tr>
               <th className="px-4 py-3">Persona</th>
@@ -112,7 +112,7 @@ export default async function UsersPage(props: PageProps<"/admin/usuarios">) {
               const missing = companies.filter((c) => !u.memberships.some((m) => m.company.id === c.id));
               return (
                 <tr key={u.id} className={`align-top ${u.active ? "" : "bg-slate-50 text-slate-500"}`}>
-                  <td className="px-4 py-3">
+                  <td data-label="Persona" className="px-4 py-3">
                     <p className="font-medium">{u.name}{self && " (usted)"}</p>
                     <p className="text-slate-500">Doc. {u.documentNumber}</p>
                     <p className="text-slate-500">{u.email}</p>
@@ -128,7 +128,7 @@ export default async function UsersPage(props: PageProps<"/admin/usuarios">) {
                       </ActionForm>
                     </details>
                   </td>
-                  <td className="px-4 py-3">
+                  <td data-label="Rol" className="px-4 py-3">
                     {self ? ROLE_LABEL[u.role] : (
                       <ActionForm action={changeRoleAction} className="flex flex-col gap-2">
                         <input type="hidden" name="userId" value={u.id} />
@@ -139,7 +139,7 @@ export default async function UsersPage(props: PageProps<"/admin/usuarios">) {
                       </ActionForm>
                     )}
                   </td>
-                  <td className="px-4 py-3">
+                  <td data-label="Empresas" className="px-4 py-3">
                     {staff ? (
                       <Badge>Todas las empresas</Badge>
                     ) : (
@@ -165,12 +165,12 @@ export default async function UsersPage(props: PageProps<"/admin/usuarios">) {
                       </div>
                     )}
                   </td>
-                  <td className="space-x-1 space-y-1 px-4 py-3">
+                  <td data-label="Seguridad" className="space-x-1 space-y-1 px-4 py-3">
                     <Badge>{u.mfaEnabled ? "MFA activo" : "MFA pendiente"}</Badge>
                     {u.mustChangePassword && <Badge>Contraseña temporal</Badge>}
                     {!u.active && <Badge>Desactivado</Badge>}
                   </td>
-                  <td className="px-4 py-3">
+                  <td data-label="Acciones" className="px-4 py-3">
                     {!self && (
                       <div className="flex flex-col gap-2">
                         <ActionForm action={resetPasswordAction} className="space-y-2">

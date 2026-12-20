@@ -1,4 +1,4 @@
-import type { Metadata } from "next";
+import type { Metadata, Viewport } from "next";
 import { Geist, Geist_Mono } from "next/font/google";
 import "./globals.css";
 
@@ -15,6 +15,13 @@ const geistMono = Geist_Mono({
 export const metadata: Metadata = {
   title: "Helpdesk IT",
   description: "Mesa de ayuda IT multiempresa",
+};
+
+// Se adapta al ancho de cualquier pantalla (celular, tablet, PC, Smart TV).
+export const viewport: Viewport = {
+  width: "device-width",
+  initialScale: 1,
+  themeColor: "#1d4ed8",
 };
 
 export default function RootLayout({ children }: LayoutProps<"/">) {
