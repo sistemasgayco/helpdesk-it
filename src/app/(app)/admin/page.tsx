@@ -2,11 +2,15 @@ import Link from "next/link";
 import { db } from "@/lib/db";
 import { requireAdmin } from "@/lib/auth/dal";
 import { Card } from "@/components/ui";
+import { ActionForm, SubmitButton } from "@/components/action-form";
+import { sendTestEmailAction } from "@/lib/notify/actions";
+import { mailMethod } from "@/lib/notify/mail";
 
 export const metadata = { title: "Administración · Helpdesk IT" };
 
 export default async function AdminHome() {
   await requireAdmin();
+  const method = mailMethod();
   const [companies, users, staff, pendingMfa, groups] = await Promise.all([
     db.company.count({ where: { active: true } }),
     db.user.count({ where: { active: true, role: "USUARIO" } }),
@@ -36,6 +40,17 @@ export default async function AdminHome() {
           </Link>
         ))}
       </div>
+      <Card>
+        <h2 className="font-semibold">Correo de avisos</h2>
+        <p className="mt-1 text-sm text-slate-600">
+          {method ? <>Activo: {method}.</> : <>Sin configurar: los avisos solo aparecen en la campana. Configure SMTP en el archivo <code>.env</code> del servidor.</>}
+        </p>
+        {method && (
+          <ActionForm action={sendTestEmailAction} className="mt-3 space-y-3">
+            <SubmitButton variant="secondary">Enviarme un correo de prueba</SubmitButton>
+          </ActionForm>
+        )}
+      </Card>
     </div>
   );
 }

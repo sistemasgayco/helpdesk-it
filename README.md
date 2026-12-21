@@ -22,15 +22,19 @@ Plataforma de mesa de ayuda IT multiempresa: gestión de tickets, inventario tec
 | Informes de KPI y ANS con gráficas y descarga CSV | Listo |
 | HTTPS | Pendiente |
 
-### Correo por Microsoft 365
+### Correo de avisos (Microsoft 365)
 
-1. En Entra ID registre una aplicación, agregue el permiso **de aplicación** `Mail.Send`
-   de Microsoft Graph y otorgue consentimiento de administrador. Cree un secreto de cliente.
-2. Ponga `M365_TENANT_ID`, `M365_CLIENT_ID`, `M365_CLIENT_SECRET`, `M365_SENDER` y `APP_URL`
-   en `.env` (ver `.env.example`) y reinicie el servicio.
-3. Los correos salen de una cola en la tabla `Notification`: si Microsoft falla se reintenta
-   hasta 5 veces (columna `emailError` con el motivo). Cada persona puede apagarlos en «Mi cuenta».
-   Recomendado: limitar la aplicación a ese buzón con una *Application Access Policy* de Exchange.
+**SMTP (opción usada):** en el Centro de administración de Microsoft 365, en el buzón remitente,
+*Correo → Administrar aplicaciones de correo electrónico → SMTP autenticado* activado (y que no esté
+bloqueado para todo el inquilino). Ponga `SMTP_HOST=smtp.office365.com`, `SMTP_PORT=587`,
+`SMTP_USER`, `SMTP_PASSWORD` y `APP_URL` en `.env` y reinicie el servicio. Pruebe con
+*Administración → Enviarme un correo de prueba*. Si la cuenta tiene MFA, use una contraseña de aplicación
+o un buzón de servicio sin MFA restringido a SMTP.
+
+**Graph (alternativa):** aplicación en Entra ID con permiso de aplicación `Mail.Send` y `M365_*` en `.env`.
+
+Los correos salen de una cola en la tabla `Notification`: si el envío falla se reintenta hasta 5 veces
+(la columna `emailError` guarda el motivo). Cada persona puede apagarlos en «Mi cuenta».
 
 ## Puesta en marcha en el servidor (Ubuntu, sin sudo)
 
