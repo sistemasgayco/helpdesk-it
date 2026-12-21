@@ -8,7 +8,7 @@ import { audit } from "@/lib/audit";
 import { isStaff, requireUser } from "@/lib/auth/dal";
 import type { FormState } from "@/lib/auth/actions";
 import type { AssetStatus } from "@/generated/prisma/client";
-import { ASSET_STATUS_LABEL, parseAssetStatus } from "./labels";
+import { ASSET_STATUS_LABEL, assetLabel, parseAssetStatus } from "./labels";
 
 function str(fd: FormData, name: string, max = 200): string {
   const v = fd.get(name);
@@ -133,10 +133,17 @@ export async function updateAssetAction(_prev: FormState, fd: FormData): Promise
   return { ok: "Elemento actualizado." };
 }
 
+const COMPONENT_LOCKED = (p: { assetTag: string }) =>
+  `Este elemento es parte del equipo ${p.assetTag}: se asigna y se devuelve junto con él. Para manejarlo por separado, quítelo primero del equipo.`;
+
 export async function assignAssetAction(_prev: FormState, fd: FormData): Promise<FormState> {
   const user = await requireStaff();
-  const asset = await db.asset.findUnique({ where: { id: str(fd, "assetId", 40) }, include: { assignedTo: { select: { name: true } } } });
+  const asset = await db.asset.findUnique({
+    where: { id: str(fd, "assetId", 40) },
+    include: { assignedTo: { select: { name: true } }, parent: { select: { assetTag: true } }, components: { select: { id: true, assignedTo: { select: { name: true } } } } },
+  });
   if (!asset) return { error: "Elemento no encontrado." };
+  if (asset.parent) return { error: COMPONENT_LOCKED(asset.parent) };
   if (asset.status === "DADO_DE_BAJA") return { error: "El elemento está dado de baja." };
   const holder = await validHolder(str(fd, "userId", 40), asset.companyId);
   if (!holder) return { error: "Esa persona no pertenece a la empresa del elemento." };
@@ -145,15 +152,25 @@ export async function assignAssetAction(_prev: FormState, fd: FormData): Promise
   await db.$transaction([
     db.asset.update({ where: { id: asset.id }, data: { assignedToId: holder.id, status: "EN_USO" } }),
     db.assetEvent.create({ data: { assetId: asset.id, actorId: user.id, type: "ASIGNADO", fromValue: asset.assignedTo?.name ?? null, toValue: holder.name, note } }),
+    // Los elementos del equipo (monitor, teclado…) van con él.
+    db.asset.updateMany({ where: { parentId: asset.id }, data: { assignedToId: holder.id, status: "EN_USO" } }),
+    db.assetEvent.createMany({
+      data: asset.components.map((c) => ({ assetId: c.id, actorId: user.id, type: "ASIGNADO" as const, fromValue: c.assignedTo?.name ?? null, toValue: holder.name, note: `Junto con el equipo ${asset.assetTag}` })),
+    }),
   ]);
   await audit({ action: "asset.assigned", actorId: user.id, companyId: asset.companyId, targetId: asset.id, detail: { to: holder.id } });
   revalidatePath(`/inventario/${asset.id}`);
+  revalidatePath("/admin/usuarios");
   return { ok: `Asignado a ${holder.name}.` };
 }
 
 export async function returnAssetAction(_prev: FormState, fd: FormData): Promise<FormState> {
   const user = await requireStaff();
-  const asset = await db.asset.findUnique({ where: { id: str(fd, "assetId", 40) }, include: { assignedTo: { select: { name: true } } } });
+  const asset = await db.asset.findUnique({
+    where: { id: str(fd, "assetId", 40) },
+    include: { assignedTo: { select: { name: true } }, parent: { select: { assetTag: true } }, components: { select: { id: true, assignedTo: { select: { name: true } } } } },
+  });
+  if (asset?.parent) return { error: COMPONENT_LOCKED(asset.parent) };
   if (!asset?.assignedToId) return { error: "El elemento no está asignado." };
   const to: AssetStatus = parseAssetStatus(str(fd, "status", 20)) ?? "EN_BODEGA";
   if (to === "EN_USO") return { error: "Elija a dónde vuelve el elemento." };
@@ -161,6 +178,10 @@ export async function returnAssetAction(_prev: FormState, fd: FormData): Promise
   await db.$transaction([
     db.asset.update({ where: { id: asset.id }, data: { assignedToId: null, status: to } }),
     db.assetEvent.create({ data: { assetId: asset.id, actorId: user.id, type: "DEVUELTO", fromValue: asset.assignedTo?.name ?? null, toValue: ASSET_STATUS_LABEL[to], note } }),
+    db.asset.updateMany({ where: { parentId: asset.id }, data: { assignedToId: null, status: to } }),
+    db.assetEvent.createMany({
+      data: asset.components.map((c) => ({ assetId: c.id, actorId: user.id, type: "DEVUELTO" as const, fromValue: c.assignedTo?.name ?? null, toValue: ASSET_STATUS_LABEL[to], note: `Junto con el equipo ${asset.assetTag}` })),
+    }),
   ]);
   await audit({ action: "asset.returned", actorId: user.id, companyId: asset.companyId, targetId: asset.id, detail: { status: to } });
   revalidatePath(`/inventario/${asset.id}`);
@@ -169,8 +190,12 @@ export async function returnAssetAction(_prev: FormState, fd: FormData): Promise
 
 export async function changeAssetStatusAction(_prev: FormState, fd: FormData): Promise<FormState> {
   const user = await requireStaff();
-  const asset = await db.asset.findUnique({ where: { id: str(fd, "assetId", 40) } });
+  const asset = await db.asset.findUnique({
+    where: { id: str(fd, "assetId", 40) },
+    include: { parent: { select: { assetTag: true } }, components: { select: { id: true, assetTag: true, type: true, brand: true, model: true } } },
+  });
   if (!asset) return { error: "Elemento no encontrado." };
+  if (asset.parent) return { error: COMPONENT_LOCKED(asset.parent) };
   const to = parseAssetStatus(str(fd, "status", 20));
   if (!to || to === asset.status) return { error: "Elija un estado diferente." };
   if (to === "EN_USO" && !asset.assignedToId) return { error: "Para ponerlo «En uso», asígnelo a una persona." };
@@ -179,8 +204,112 @@ export async function changeAssetStatusAction(_prev: FormState, fd: FormData): P
   await db.$transaction([
     db.asset.update({ where: { id: asset.id }, data: { status: to } }),
     db.assetEvent.create({ data: { assetId: asset.id, actorId: user.id, type: "ESTADO", fromValue: ASSET_STATUS_LABEL[asset.status], toValue: ASSET_STATUS_LABEL[to], note } }),
+    // Un equipo dado de baja suelta sus elementos (monitor, teclado…), que quedan en su estado actual.
+    ...(to === "DADO_DE_BAJA" && asset.components.length
+      ? [
+          db.asset.updateMany({ where: { parentId: asset.id }, data: { parentId: null } }),
+          db.assetEvent.createMany({ data: asset.components.map((c) => ({ assetId: c.id, actorId: user.id, type: "COMPONENTE" as const, fromValue: asset.assetTag, note: "El equipo se dio de baja" })) }),
+          db.assetEvent.create({ data: { assetId: asset.id, actorId: user.id, type: "COMPONENTE", fromValue: asset.components.map(assetLabel).join(", "), note: "Se soltaron sus elementos al darlo de baja" } }),
+        ]
+      : []),
   ]);
   await audit({ action: "asset.updated", actorId: user.id, companyId: asset.companyId, targetId: asset.id, detail: { status: to } });
   revalidatePath(`/inventario/${asset.id}`);
   return { ok: "Estado actualizado." };
+}
+
+// --- Elementos de un equipo (monitor, teclado, mouse…) ----------------------------------
+
+/** Código para un elemento nuevo de un equipo: <código del equipo>-<tipo><n>. */
+async function componentTag(companyId: string, parentTag: string, type: string) {
+  const abbr = type.normalize("NFD").replace(/[\u0300-\u036f]/g, "").toUpperCase().replace(/[^A-Z0-9]/g, "").slice(0, 3) || "ELE";
+  const base = parentTag.slice(0, 32);
+  for (let i = 1; i < 100; i++) {
+    const tag = `${base}-${abbr}${i}`;
+    if (!(await db.asset.findUnique({ where: { companyId_assetTag: { companyId, assetTag: tag } }, select: { id: true } }))) return tag;
+  }
+  return `${base}-${abbr}${Date.now() % 100000}`;
+}
+
+/** Asocia a un equipo un elemento ya registrado o uno nuevo. Toma la persona y el área del equipo. */
+export async function addComponentAction(_prev: FormState, fd: FormData): Promise<FormState> {
+  const user = await requireStaff();
+  const parent = await db.asset.findUnique({ where: { id: str(fd, "parentId", 40) }, include: { assignedTo: { select: { name: true } } } });
+  if (!parent) return { error: "Equipo no encontrado." };
+  if (parent.parentId) return { error: "Este elemento ya es parte de otro equipo: no puede tener elementos propios." };
+  if (parent.status === "DADO_DE_BAJA") return { error: "El equipo está dado de baja." };
+  const follow = { assignedToId: parent.assignedToId, status: parent.assignedToId ? ("EN_USO" as const) : undefined, areaId: parent.areaId ?? undefined };
+
+  const existingId = str(fd, "componentId", 40);
+  if (existingId) {
+    const c = await db.asset.findUnique({ where: { id: existingId }, include: { assignedTo: { select: { name: true } }, _count: { select: { components: true } } } });
+    if (!c || c.id === parent.id || c.companyId !== parent.companyId) return { error: "Elija un elemento de la misma empresa." };
+    if (c.parentId) return { error: "Ese elemento ya es parte de otro equipo." };
+    if (c._count.components) return { error: "Ese elemento tiene sus propios elementos: no se puede asociar a otro equipo." };
+    if (c.status === "DADO_DE_BAJA") return { error: "Ese elemento está dado de baja." };
+    if (c.assignedToId && c.assignedToId !== parent.assignedToId) {
+      return { error: `Ese elemento lo tiene ${c.assignedTo?.name}. Registre primero su devolución.` };
+    }
+    const status = follow.status ?? (c.status === "EN_USO" ? "EN_BODEGA" : c.status);
+    await db.$transaction([
+      db.asset.update({ where: { id: c.id }, data: { parentId: parent.id, assignedToId: follow.assignedToId, status, areaId: follow.areaId } }),
+      db.assetEvent.create({ data: { assetId: c.id, actorId: user.id, type: "COMPONENTE", toValue: parent.assetTag } }),
+      db.assetEvent.create({ data: { assetId: parent.id, actorId: user.id, type: "COMPONENTE", toValue: assetLabel(c) } }),
+      ...(follow.assignedToId && c.assignedToId !== follow.assignedToId
+        ? [db.assetEvent.create({ data: { assetId: c.id, actorId: user.id, type: "ASIGNADO" as const, toValue: parent.assignedTo?.name ?? null, note: `Junto con el equipo ${parent.assetTag}` } })]
+        : []),
+    ]);
+    await audit({ action: "asset.updated", actorId: user.id, companyId: parent.companyId, targetId: c.id, detail: { parentId: parent.id } });
+    revalidatePath(`/inventario/${parent.id}`);
+    return { ok: `${assetLabel(c)} asociado al equipo.` };
+  }
+
+  const type = str(fd, "type", 60);
+  if (type.length < 2) return { error: "Indique qué elemento es (monitor, teclado, mouse…)." };
+  let assetTag = str(fd, "assetTag", 40).toUpperCase();
+  if (assetTag && !/^[A-Z0-9][A-Z0-9._/-]{0,39}$/.test(assetTag)) return { error: "Código de inventario no válido (letras, números, - . / _)." };
+  if (assetTag && (await db.asset.findUnique({ where: { companyId_assetTag: { companyId: parent.companyId, assetTag } }, select: { id: true } }))) {
+    return { error: `Ya existe un elemento con el código ${assetTag} en esta empresa.` };
+  }
+  if (!assetTag) assetTag = await componentTag(parent.companyId, parent.assetTag, type);
+  const data = {
+    companyId: parent.companyId, parentId: parent.id, assetTag, type,
+    brand: str(fd, "brand", 60) || null, model: str(fd, "model", 80) || null, serialNumber: str(fd, "serialNumber", 80) || null,
+    assignedToId: follow.assignedToId, status: (follow.status ?? "EN_BODEGA") as AssetStatus, areaId: parent.areaId, location: parent.location,
+  };
+  const c = await db.$transaction(async (tx) => {
+    const a = await tx.asset.create({ data });
+    await tx.assetEvent.create({ data: { assetId: a.id, actorId: user.id, type: "CREADO", toValue: assetTag, note: `Como parte del equipo ${parent.assetTag}` } });
+    if (follow.assignedToId) await tx.assetEvent.create({ data: { assetId: a.id, actorId: user.id, type: "ASIGNADO", toValue: parent.assignedTo?.name ?? null, note: `Junto con el equipo ${parent.assetTag}` } });
+    await tx.assetEvent.create({ data: { assetId: parent.id, actorId: user.id, type: "COMPONENTE", toValue: assetLabel(a) } });
+    return a;
+  });
+  await audit({ action: "asset.created", actorId: user.id, companyId: parent.companyId, targetId: c.id, detail: { assetTag, parentId: parent.id } });
+  revalidatePath(`/inventario/${parent.id}`);
+  return { ok: `${type} ${assetTag} agregado al equipo.` };
+}
+
+/** Quita un elemento de su equipo. Puede seguir con la misma persona o volver a bodega, reparación o baja. */
+export async function removeComponentAction(_prev: FormState, fd: FormData): Promise<FormState> {
+  const user = await requireStaff();
+  const c = await db.asset.findUnique({ where: { id: str(fd, "componentId", 40) }, include: { parent: true, assignedTo: { select: { name: true } } } });
+  if (!c?.parent) return { error: "Ese elemento no es parte de ningún equipo." };
+  const keep = str(fd, "status", 20) === "CONSERVAR";
+  const to = keep ? null : parseAssetStatus(str(fd, "status", 20));
+  if (!keep && (!to || to === "EN_USO")) return { error: "Elija dónde queda el elemento." };
+  if (keep && !c.assignedToId) return { error: "El elemento no lo tiene nadie: elija dónde queda." };
+  const note = str(fd, "note", 500) || null;
+  await db.$transaction([
+    db.asset.update({ where: { id: c.id }, data: { parentId: null, ...(to ? { assignedToId: null, status: to } : {}) } }),
+    db.assetEvent.create({ data: { assetId: c.id, actorId: user.id, type: "COMPONENTE", fromValue: c.parent.assetTag, note } }),
+    db.assetEvent.create({ data: { assetId: c.parent.id, actorId: user.id, type: "COMPONENTE", fromValue: assetLabel(c), note } }),
+    ...(to && c.assignedToId
+      ? [db.assetEvent.create({ data: { assetId: c.id, actorId: user.id, type: "DEVUELTO" as const, fromValue: c.assignedTo?.name ?? null, toValue: ASSET_STATUS_LABEL[to] } })]
+      : to && to !== c.status
+        ? [db.assetEvent.create({ data: { assetId: c.id, actorId: user.id, type: "ESTADO" as const, fromValue: ASSET_STATUS_LABEL[c.status], toValue: ASSET_STATUS_LABEL[to] } })]
+        : []),
+  ]);
+  await audit({ action: "asset.updated", actorId: user.id, companyId: c.companyId, targetId: c.id, detail: { removedFrom: c.parent.id, status: to ?? "CONSERVAR" } });
+  revalidatePath(`/inventario/${c.parent.id}`);
+  return { ok: `${assetLabel(c)} quitado del equipo.` };
 }

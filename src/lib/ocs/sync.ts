@@ -235,11 +235,46 @@ export async function syncOcs(trigger: string): Promise<SyncResult> {
 // --- Sugerencias de persona y área a partir de la descripción ----------------------
 
 /** Personas y áreas de la empresa que coinciden con la descripción o el usuario de Windows del equipo. */
-export async function suggestionsFor(companyId: string, comp: { description: string | null; tag: string | null; lastUser: string | null }) {
+/** Usuario de Windows sin dominio: "TG\\jperez" o "jperez@dominio" → "jperez". */
+const bareWinUser = (u: string | null | undefined) => norm(u?.split(/[\\/@]/).filter(Boolean).at(u.includes("@") ? 0 : -1));
+
+type CompText = { description: string | null; tag: string | null; lastUser: string | null };
+
+/** Qué tan seguro es que el equipo sea de esa persona: 3 usuario de Windows, 2 nombre y apellido en el TAG, 1 un solo nombre. */
+function personMatch(u: { name: string; windowsUser: string | null }, comp: CompText) {
   // En OCS de la organización el TAG lleva "PERSONA-CARGO-ÁREA-EMPRESA-SEDE-ESTADO"; se usa junto con la descripción.
   const desc = norm([comp.tag, comp.description].filter(Boolean).join(" ").replace(/[-_/()]+/g, " "));
   const words = new Set(desc.split(/[^a-z0-9]+/).filter(Boolean));
-  const winUser = norm(comp.lastUser?.split(/[\\/@]/).filter(Boolean).at(comp.lastUser?.includes("@") ? 0 : -1));
+  const winUser = bareWinUser(comp.lastUser);
+  if (winUser && u.windowsUser && bareWinUser(u.windowsUser) === winUser) return { score: 3, why: `usuario de Windows «${comp.lastUser}»` };
+  const parts = norm(u.name).split(" ").filter((p) => p.length >= 3);
+  const hits = parts.filter((p) => words.has(p)).length;
+  return hits >= 2 || (hits === 1 && parts.length === 1) ? { score: hits >= 2 ? 2 : 1, why: "nombre en el TAG o la descripción" } : null;
+}
+
+/** Equipos de OCS sin dueño que parecen ser de cada persona (para la página de usuarios). */
+export async function computersForUsers(users: { id: string; name: string; windowsUser: string | null; companyIds: string[] }[]) {
+  const out = new Map<string, { id: string; assetTag: string; type: string; why: string }[]>();
+  if (!users.length) return out;
+  const assets = await db.asset.findMany({
+    where: { assignedToId: null, parentId: null, status: { not: "DADO_DE_BAJA" }, ocs: { isNot: null }, companyId: { in: [...new Set(users.flatMap((u) => u.companyIds))] } },
+    select: { id: true, assetTag: true, type: true, companyId: true, ocs: { select: { description: true, tag: true, lastUser: true } } },
+  });
+  for (const u of users) {
+    const hits = assets
+      .filter((a) => u.companyIds.includes(a.companyId) && a.ocs)
+      .map((a) => ({ a, m: personMatch(u, a.ocs!) }))
+      .filter((x) => x.m && x.m.score >= 2)
+      .sort((x, y) => y.m!.score - x.m!.score)
+      .slice(0, 5)
+      .map(({ a, m }) => ({ id: a.id, assetTag: a.assetTag, type: a.type, why: m!.why }));
+    if (hits.length) out.set(u.id, hits);
+  }
+  return out;
+}
+
+export async function suggestionsFor(companyId: string, comp: CompText) {
+  const desc = norm([comp.tag, comp.description].filter(Boolean).join(" ").replace(/[-_/()]+/g, " "));
   const [users, areas] = await Promise.all([
     db.user.findMany({
       where: { active: true, memberships: { some: { companyId } } },
@@ -249,10 +284,8 @@ export async function suggestionsFor(companyId: string, comp: { description: str
   ]);
   const people = users
     .map((u) => {
-      if (winUser && u.windowsUser && norm(u.windowsUser.split(/[\\/@]/).filter(Boolean).at(u.windowsUser.includes("@") ? 0 : -1)) === winUser) return { ...u, score: 3, why: `usuario de Windows «${comp.lastUser}»` };
-      const parts = norm(u.name).split(" ").filter((p) => p.length >= 3);
-      const hits = parts.filter((p) => words.has(p)).length;
-      return hits >= 2 || (hits === 1 && parts.length === 1) ? { ...u, score: hits >= 2 ? 2 : 1, why: "nombre en el TAG o la descripción" } : null;
+      const m = personMatch(u, comp);
+      return m ? { ...u, ...m } : null;
     })
     .filter((x): x is NonNullable<typeof x> => !!x)
     .sort((a, b) => b.score - a.score)

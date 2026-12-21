@@ -1,7 +1,14 @@
 import { assetLabel } from "@/lib/inventory/labels";
 import { Select } from "@/components/ui";
 
-type A = { id: string; assetTag: string; type: string; brand: string | null; model: string | null; assignedTo: { id: string; name: string } | null };
+type A = { id: string; assetTag: string; type: string; brand: string | null; model: string | null; parentId?: string | null; assignedTo: { id: string; name: string } | null };
+
+/** Cada equipo seguido de sus elementos (monitor, teclado…), marcados con «↳». */
+function withComponents(list: A[]) {
+  const ids = new Set(list.map((a) => a.id));
+  const top = list.filter((a) => !a.parentId || !ids.has(a.parentId));
+  return top.flatMap((p) => [{ a: p, child: false }, ...list.filter((c) => c.parentId === p.id).map((c) => ({ a: c, child: true }))]);
+}
 
 /** Selector del elemento afectado. Para TI agrupa los elementos por quién los tiene. */
 export function AssetSelect({ assets, grouped, defaultValue = "", label = "Elemento afectado" }: { assets: A[]; grouped: boolean; defaultValue?: string; label?: string }) {
@@ -16,10 +23,10 @@ export function AssetSelect({ assets, grouped, defaultValue = "", label = "Eleme
       {grouped
         ? [...groups].map(([holder, list]) => (
             <optgroup key={holder} label={holder}>
-              {list.map((a) => <option key={a.id} value={a.id}>{assetLabel(a)}</option>)}
+              {withComponents(list).map(({ a, child }) => <option key={a.id} value={a.id}>{child ? "\u00a0\u00a0↳ " : ""}{assetLabel(a)}</option>)}
             </optgroup>
           ))
-        : assets.map((a) => <option key={a.id} value={a.id}>{assetLabel(a)}</option>)}
+        : withComponents(assets).map(({ a, child }) => <option key={a.id} value={a.id}>{child ? "\u00a0\u00a0↳ " : ""}{assetLabel(a)}</option>)}
     </Select>
   );
 }

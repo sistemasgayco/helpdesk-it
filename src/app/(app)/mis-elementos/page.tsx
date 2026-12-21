@@ -11,8 +11,12 @@ export default async function MyAssetsPage() {
   const assets = await db.asset.findMany({
     where: { assignedToId: s.user.id, company: { active: true } },
     orderBy: [{ company: { name: "asc" } }, { type: "asc" }],
-    select: { id: true, assetTag: true, type: true, brand: true, model: true, serialNumber: true, status: true, company: { select: { name: true } } },
+    select: { id: true, assetTag: true, type: true, brand: true, model: true, serialNumber: true, status: true, parentId: true, company: { select: { name: true } } },
   });
+  // Cada equipo con sus elementos (monitor, teclado…) debajo.
+  const ids = new Set(assets.map((a) => a.id));
+  const top = assets.filter((a) => !a.parentId || !ids.has(a.parentId));
+  const partsOf = (id: string) => assets.filter((a) => a.parentId === id);
   return (
     <div className="space-y-6">
       <div>
@@ -26,7 +30,7 @@ export default async function MyAssetsPage() {
         <Card><p className="text-sm text-slate-600">No tiene elementos asignados. Si usa un equipo de la empresa, pida a TI que lo registre a su nombre.</p></Card>
       ) : (
         <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-3">
-          {assets.map((a) => (
+          {top.map((a) => (
             <Card key={a.id}>
               <div className="flex items-start justify-between gap-2">
                 <h2 className="font-semibold">{a.type}</h2>
@@ -38,6 +42,20 @@ export default async function MyAssetsPage() {
                 {a.serialNumber && <div><dt className="inline text-slate-500">Serial: </dt><dd className="inline break-all">{a.serialNumber}</dd></div>}
                 <div><dt className="inline text-slate-500">Empresa: </dt><dd className="inline">{a.company.name}</dd></div>
               </dl>
+              {partsOf(a.id).length > 0 && (
+                <div className="mt-3 border-t pt-2">
+                  <p className="text-xs font-medium uppercase text-slate-500">Con este equipo</p>
+                  <ul className="mt-1 space-y-1 text-sm">
+                    {partsOf(a.id).map((c) => (
+                      <li key={c.id}>
+                        {c.type}{(c.brand || c.model) && <span className="text-slate-500"> · {[c.brand, c.model].filter(Boolean).join(" ")}</span>}
+                        <span className="block text-xs text-slate-500">{c.assetTag}{c.serialNumber ? ` · S/N ${c.serialNumber}` : ""}</span>
+                      </li>
+                    ))}
+                  </ul>
+                </div>
+              )}
+              <Link href={`/tickets/nuevo?elemento=${a.id}`} className="mt-3 inline-block text-sm font-medium text-blue-700 hover:underline">Reportar una falla de este equipo</Link>
             </Card>
           ))}
         </div>

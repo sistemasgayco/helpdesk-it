@@ -280,6 +280,7 @@ model Asset {
   purchaseRequestId String? // compra de la que salió
   areaId            String? // área de la empresa donde está el elemento
   hostname          String?     @unique // nombre del equipo (único); con él se empareja con OCS
+  parentId          String? // equipo al que pertenece (monitor, teclado, mouse… de un PC)
   createdAt         DateTime    @default(now())
   updatedAt         DateTime    @updatedAt
 
@@ -290,8 +291,11 @@ model Asset {
   events          AssetEvent[]
   area            Area?            @relation(fields: [areaId], references: [id], onDelete: SetNull)
   ocs             OcsComputer?
+  parent          Asset?           @relation("AssetComponents", fields: [parentId], references: [id], onDelete: SetNull)
+  components      Asset[]          @relation("AssetComponents")
 
   @@unique([companyId, assetTag])
+  @@index([parentId])
   @@index([assignedToId])
   @@index([companyId, status])
 }
@@ -303,6 +307,7 @@ enum AssetEventType {
   ESTADO
   EDITADO
   OCS // cambios detectados por la sincronización con OCS Inventory
+  COMPONENTE // se asoció o se quitó un elemento de un equipo
 }
 
 // Historial de cada elemento: quién lo tuvo y qué le pasó.

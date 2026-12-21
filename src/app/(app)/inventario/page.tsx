@@ -64,10 +64,11 @@ export default async function InventoryPage(props: PageProps<"/inventario">) {
       select: {
         id: true, assetTag: true, type: true, brand: true, model: true, serialNumber: true, status: true, location: true, hostname: true,
         area: { select: { name: true } },
+        parent: { select: { id: true, assetTag: true } },
         ocs: { select: { lastSeenAt: true } },
         company: { select: { name: true } },
         assignedTo: { select: { id: true, name: true, jobTitle: true } },
-        _count: { select: { tickets: true } },
+        _count: { select: { tickets: true, components: true } },
       },
     }),
     db.asset.findMany({ distinct: ["type"], select: { type: true }, orderBy: { type: "asc" } }),
@@ -162,6 +163,8 @@ export default async function InventoryPage(props: PageProps<"/inventario">) {
                     {a.type}
                     <span className="block text-xs text-slate-500">{[a.hostname, a.brand, a.model].filter(Boolean).join(" · ")}</span>
                     {a.area && <span className="block text-xs text-slate-500">Área: {a.area.name}</span>}
+                    {a.parent && <Link href={`/inventario/${a.parent.id}`} className="block text-xs text-blue-700 hover:underline">↳ parte de {a.parent.assetTag}</Link>}
+                    {a._count.components > 0 && <span className="block text-xs text-slate-500">{a._count.components} elemento(s) asociado(s)</span>}
                     {a.ocs?.lastSeenAt && a.ocs.lastSeenAt.getTime() < staleBefore && <span className="block text-xs font-medium text-red-700">Sin reporte de OCS hace {daysSince(a.ocs.lastSeenAt)} días</span>}
                   </td>
                   <td data-label="Serial" className="px-4 py-3 text-slate-600">{a.serialNumber ?? "—"}</td>

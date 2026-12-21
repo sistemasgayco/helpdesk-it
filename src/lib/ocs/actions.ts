@@ -156,6 +156,7 @@ export async function setAssetAreaAction(_prev: FormState, fd: FormData): Promis
   const to = areaId ? (await db.area.findUnique({ where: { id: areaId }, select: { name: true } }))?.name ?? null : null;
   await db.$transaction([
     db.asset.update({ where: { id: asset.id }, data: { areaId } }),
+    db.asset.updateMany({ where: { parentId: asset.id }, data: { areaId } }), // sus elementos van al mismo área
     db.assetEvent.create({ data: { assetId: asset.id, actorId: user.id, type: "EDITADO", note: `Área: ${asset.area?.name ?? "—"} → ${to ?? "—"}` } }),
   ]);
   revalidatePath(`/inventario/${asset.id}`);

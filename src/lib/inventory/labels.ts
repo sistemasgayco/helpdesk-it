@@ -42,3 +42,6 @@ export function parseAssetStatus(v: string): AssetStatus | null {
 export function assetLabel(a: { assetTag: string; type: string; brand?: string | null; model?: string | null }) {
   return [a.assetTag, a.type, [a.brand, a.model].filter(Boolean).join(" ")].filter(Boolean).join(" · ");
 }
+
+/** Tipos habituales de elementos que acompañan a un equipo. */
+export const COMPONENT_TYPES = ["Monitor", "Teclado", "Mouse", "Diadema", "Cámara web", "Parlantes", "Base para portátil", "Cargador", "Docking station", "UPS", "Lector de código de barras", "Impresora"];

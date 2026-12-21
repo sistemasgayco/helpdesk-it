@@ -13,6 +13,8 @@ import {
 import { ActionForm, SubmitButton } from "@/components/action-form";
 import { Badge, Button, Card, Field, Select } from "@/components/ui";
 import type { Prisma } from "@/generated/prisma/client";
+import { assignAssetAction } from "@/lib/inventory/actions";
+import { computersForUsers } from "@/lib/ocs/sync";
 
 export const metadata = { title: "Usuarios · Helpdesk IT" };
 
@@ -48,6 +50,11 @@ export default async function UsersPage(props: PageProps<"/admin/usuarios">) {
     db.user.findMany({ where: { active: true }, select: { id: true, name: true, jobTitle: true }, orderBy: { name: "asc" } }),
     db.area.findMany({ where: { active: true, company: { active: true } }, select: { id: true, name: true, companyId: true, company: { select: { name: true } } }, orderBy: [{ company: { name: "asc" } }, { name: "asc" }] }),
   ]);
+
+  // Equipos de OCS sin dueño cuyo TAG o usuario de Windows coincide con la persona.
+  const suggested = await computersForUsers(
+    users.filter((u) => u.active && u.role === "USUARIO").map((u) => ({ id: u.id, name: u.name, windowsUser: u.windowsUser, companyIds: u.memberships.map((m) => m.company.id) })),
+  );
 
   return (
     <div className="space-y-6">
@@ -129,6 +136,15 @@ export default async function UsersPage(props: PageProps<"/admin/usuarios">) {
                     {u.director && <p className="text-slate-500">Director de área: {u.director.name}</p>}
                     {u.area && <p className="text-slate-500">Área: {u.area.name}</p>}
                     {u._count.assets > 0 && <a href={`/inventario?persona=${u.id}`} className="text-xs text-blue-700 hover:underline">{u._count.assets} elemento(s) asignado(s)</a>}
+                    {(suggested.get(u.id) ?? []).map((a) => (
+                      <ActionForm key={a.id} action={assignAssetAction} className="mt-2 rounded-lg border border-amber-300 bg-amber-50 p-2">
+                        <input type="hidden" name="assetId" value={a.id} />
+                        <input type="hidden" name="userId" value={u.id} />
+                        <input type="hidden" name="note" value={`Sugerido por OCS (${a.why})`} />
+                        <p className="text-xs">¿Es suyo el equipo <a href={`/inventario/${a.id}`} className="font-medium text-blue-700 hover:underline">{a.assetTag}</a>? <span className="text-slate-500">({a.why})</span></p>
+                        <SubmitButton variant="secondary" className="mt-1">Asignarle este equipo</SubmitButton>
+                      </ActionForm>
+                    ))}
                     <p className="text-xs text-slate-400">Último acceso: {u.lastLoginAt ? fmt.format(u.lastLoginAt) : "nunca"}</p>
                     <details className="mt-2">
                       <summary className="cursor-pointer text-xs text-blue-700">Editar datos</summary>

@@ -46,7 +46,7 @@ export async function findVisibleTicket(user: Viewer, ticketId: string) {
 export function listTicketAssets(companyId: string, holderId?: string) {
   return db.asset.findMany({
     where: { companyId, status: { not: "DADO_DE_BAJA" }, ...(holderId ? { assignedToId: holderId } : {}) },
-    select: { id: true, assetTag: true, type: true, brand: true, model: true, assignedTo: { select: { id: true, name: true } } },
+    select: { id: true, assetTag: true, type: true, brand: true, model: true, parentId: true, assignedTo: { select: { id: true, name: true } } },
     orderBy: [{ assignedTo: { name: "asc" } }, { type: "asc" }, { assetTag: "asc" }],
   });
 }

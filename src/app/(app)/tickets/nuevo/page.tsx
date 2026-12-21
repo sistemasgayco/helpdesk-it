@@ -45,6 +45,11 @@ export default async function NewTicketPage(props: PageProps<"/tickets/nuevo">) 
     listTicketAssets(company!.id, v.staff ? undefined : v.user.id),
   ]);
 
+  const soleAsset = (list: { id: string; parentId: string | null }[]) => {
+    const top = list.filter((a) => !a.parentId || !list.some((p) => p.id === a.parentId));
+    return top.length === 1 ? top[0].id : "";
+  };
+
   return (
     <div className="mx-auto max-w-2xl space-y-6">
       <div>
@@ -84,9 +89,10 @@ export default async function NewTicketPage(props: PageProps<"/tickets/nuevo">) 
             <CategorySelect tree={categories} required={categories.length > 0} />
           </div>
           <div>
-            <AssetSelect assets={assets} grouped={v.staff} />
+            {/* Si el usuario tiene un solo equipo, queda escogido de una vez. */}
+            <AssetSelect assets={assets} grouped={v.staff} defaultValue={assets.some((a) => a.id === sp.elemento) ? String(sp.elemento) : !v.staff ? soleAsset(assets) : ""} />
             <p className="mt-1 text-xs text-slate-500">
-              {v.staff ? "Agrupados por la persona que los tiene." : "Solo aparecen los equipos que TI le asignó. Algunas categorías lo exigen."}
+              {v.staff ? "Agrupados por la persona que los tiene." : "Solo aparecen su equipo y sus elementos (monitor, teclado…). Si la falla no es de un equipo, elija «Ninguno»."}
             </p>
           </div>
           <SubmitButton>Crear ticket</SubmitButton>

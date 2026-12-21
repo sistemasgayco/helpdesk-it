@@ -2,8 +2,8 @@ import Link from "next/link";
 import { notFound, redirect } from "next/navigation";
 import { db } from "@/lib/db";
 import { isStaff, requireUser } from "@/lib/auth/dal";
-import { assignAssetAction, changeAssetStatusAction, returnAssetAction, updateAssetAction } from "@/lib/inventory/actions";
-import { ASSET_STATUSES, ASSET_STATUS_LABEL } from "@/lib/inventory/labels";
+import { addComponentAction, assignAssetAction, changeAssetStatusAction, removeComponentAction, returnAssetAction, updateAssetAction } from "@/lib/inventory/actions";
+import { ASSET_STATUSES, ASSET_STATUS_LABEL, COMPONENT_TYPES, assetLabel } from "@/lib/inventory/labels";
 import { ActionForm, SubmitButton } from "@/components/action-form";
 import { Card, Field, Select } from "@/components/ui";
 import { StatusBadge } from "../../tickets/badges";
@@ -25,6 +25,7 @@ function eventText(type: string, from: string | null, to: string | null) {
     case "ESTADO": return `cambió el estado de «${from}» a «${to}»`;
     case "EDITADO": return "editó los datos";
     case "OCS": return "actualizó los datos técnicos";
+    case "COMPONENTE": return to ? `lo asoció a / le agregó: ${to}` : `lo quitó de / le quitó: ${from ?? "—"}`;
     default: return type;
   }
 }
@@ -42,6 +43,8 @@ export default async function AssetPage(props: PageProps<"/inventario/[id]">) {
       purchaseRequest: { select: { id: true, number: true, title: true } },
       area: { select: { id: true, name: true } },
       ocs: true,
+      parent: { select: { id: true, assetTag: true, type: true, hostname: true } },
+      components: { orderBy: [{ type: "asc" }, { assetTag: "asc" }], select: { id: true, assetTag: true, type: true, brand: true, model: true, serialNumber: true, status: true } },
       events: { orderBy: { createdAt: "desc" }, include: { actor: { select: { name: true } } } },
       tickets: { orderBy: { createdAt: "desc" }, take: 20, select: { id: true, number: true, title: true, status: true, createdAt: true } },
     },
@@ -63,6 +66,18 @@ export default async function AssetPage(props: PageProps<"/inventario/[id]">) {
   const suggestPeople = sugg?.people.filter((p) => p.id !== asset.assignedToId) ?? [];
   const suggestAreas = sugg?.areas.filter((a) => a.id !== asset.areaId) ?? [];
   const staleDays = asset.ocs?.lastSeenAt ? daysSince(asset.ocs.lastSeenAt) : null;
+  const isComponent = !!asset.parent;
+  // Elementos sueltos de la misma empresa que se pueden asociar a este equipo.
+  const candidates = isComponent || retired ? [] : await db.asset.findMany({
+    where: {
+      companyId: asset.companyId, id: { not: asset.id }, parentId: null, status: { not: "DADO_DE_BAJA" },
+      hostname: null, ocs: null, components: { none: {} },
+      OR: [{ assignedToId: null }, ...(asset.assignedToId ? [{ assignedToId: asset.assignedToId }] : [])],
+    },
+    select: { id: true, assetTag: true, type: true, brand: true, model: true },
+    orderBy: [{ type: "asc" }, { assetTag: "asc" }],
+    take: 300,
+  });
 
   return (
     <div className="grid gap-6 lg:grid-cols-3 [&>*]:min-w-0">
@@ -77,6 +92,11 @@ export default async function AssetPage(props: PageProps<"/inventario/[id]">) {
             {asset.hostname && <span>· {asset.hostname}</span>}
             {asset.ocs && <span className="rounded bg-slate-100 px-1.5 text-xs">OCS</span>}
           </div>
+          {asset.parent && (
+            <p className="mt-2 rounded-lg bg-blue-50 px-3 py-2 text-sm text-blue-900">
+              Es parte del equipo <Link href={`/inventario/${asset.parent.id}`} className="font-medium underline">{asset.parent.assetTag}{asset.parent.hostname && asset.parent.hostname !== asset.parent.assetTag ? ` (${asset.parent.hostname})` : ""}</Link>: se asigna y se devuelve junto con él.
+            </p>
+          )}
         </div>
 
         <Card>
@@ -107,6 +127,78 @@ export default async function AssetPage(props: PageProps<"/inventario/[id]">) {
             </ActionForm>
           </details>
         </Card>
+
+        {!isComponent && (
+          <Card>
+            <h2 className="font-semibold">Elementos del equipo</h2>
+            <p className="text-xs text-slate-500">Monitor, teclado, mouse y demás. Van con el equipo: quien tenga el equipo, los tiene.</p>
+            {asset.components.length === 0 ? (
+              <p className="mt-3 text-sm text-slate-500">Sin elementos asociados.</p>
+            ) : (
+              <ul className="mt-3 divide-y text-sm">
+                {asset.components.map((c) => (
+                  <li key={c.id} className="py-2">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <Link href={`/inventario/${c.id}`} className="text-blue-700 hover:underline">{assetLabel(c)}</Link>
+                      <span className="flex items-center gap-2">
+                        {c.serialNumber && <span className="text-xs text-slate-500">S/N {c.serialNumber}</span>}
+                        <AssetStatusBadge status={c.status} />
+                      </span>
+                    </div>
+                    <details className="mt-1">
+                      <summary className="cursor-pointer text-xs text-blue-700">Quitar del equipo</summary>
+                      <ActionForm action={removeComponentAction} className="mt-2 flex flex-wrap items-end gap-2">
+                        <input type="hidden" name="componentId" value={c.id} />
+                        <div className="w-60">
+                          <Select label="Queda" name="status" defaultValue="EN_BODEGA">
+                            {asset.assignedTo && <option value="CONSERVAR">Con {asset.assignedTo.name}, suelto</option>}
+                            <option value="EN_BODEGA">En bodega</option>
+                            <option value="EN_REPARACION">En reparación</option>
+                            <option value="DADO_DE_BAJA">Dado de baja (dañado)</option>
+                          </Select>
+                        </div>
+                        <div className="w-60"><Field label="Nota (opcional)" name="note" maxLength={500} /></div>
+                        <SubmitButton variant="secondary">Quitar</SubmitButton>
+                      </ActionForm>
+                    </details>
+                  </li>
+                ))}
+              </ul>
+            )}
+            {!retired && (
+              <div className="mt-4 grid gap-4 border-t pt-4 md:grid-cols-2">
+                <ActionForm action={addComponentAction} className="space-y-2">
+                  <input type="hidden" name="parentId" value={asset.id} />
+                  <h3 className="text-sm font-medium">Agregar un elemento nuevo</h3>
+                  <Field label="Qué es" name="type" required maxLength={60} list="component-types" placeholder="Monitor, teclado, mouse…" />
+                  <datalist id="component-types">{COMPONENT_TYPES.map((t) => <option key={t} value={t} />)}</datalist>
+                  <div className="grid grid-cols-2 gap-2">
+                    <Field label="Marca" name="brand" maxLength={60} />
+                    <Field label="Modelo" name="model" maxLength={80} />
+                  </div>
+                  <Field label="Serial" name="serialNumber" maxLength={80} />
+                  <Field label="Código (opcional)" name="assetTag" maxLength={40} hint={`Si lo deja vacío: ${asset.assetTag.slice(0, 32)}-MON1, -TEC1…`} />
+                  <SubmitButton variant="secondary">Agregar al equipo</SubmitButton>
+                </ActionForm>
+                <ActionForm action={addComponentAction} className="space-y-2">
+                  <input type="hidden" name="parentId" value={asset.id} />
+                  <h3 className="text-sm font-medium">Asociar uno ya registrado</h3>
+                  {candidates.length === 0 ? (
+                    <p className="text-sm text-slate-500">No hay elementos sueltos de {asset.company.name} para asociar.</p>
+                  ) : (
+                    <>
+                      <Select label="Elemento" name="componentId" required defaultValue="">
+                        <option value="" disabled>Elija…</option>
+                        {candidates.map((c) => <option key={c.id} value={c.id}>{assetLabel(c)}</option>)}
+                      </Select>
+                      <SubmitButton variant="secondary">Asociar al equipo</SubmitButton>
+                    </>
+                  )}
+                </ActionForm>
+              </div>
+            )}
+          </Card>
+        )}
 
         {asset.ocs && (
           <Card>
@@ -179,7 +271,12 @@ export default async function AssetPage(props: PageProps<"/inventario/[id]">) {
             <p className="mt-2 text-sm text-slate-500">Nadie. {asset.location && `Ubicación: ${asset.location}.`}</p>
           )}
 
-          {!retired && holders.length > 0 && (
+          {isComponent && <p className="mt-3 text-xs text-slate-500">Se asigna junto con el equipo {asset.parent?.assetTag}.</p>}
+          {!isComponent && asset.components.length > 0 && (
+            <p className="mt-3 text-xs text-slate-500">Al asignarlo o devolverlo, sus {asset.components.length} elemento(s) van con él.</p>
+          )}
+
+          {!isComponent && !retired && holders.length > 0 && (
             <ActionForm action={assignAssetAction} className="mt-4 space-y-2 border-t pt-4">
               <input type="hidden" name="assetId" value={asset.id} />
               <Select label={asset.assignedTo ? "Reasignar a" : "Asignar a"} name="userId" required defaultValue="">
@@ -191,7 +288,7 @@ export default async function AssetPage(props: PageProps<"/inventario/[id]">) {
             </ActionForm>
           )}
 
-          {asset.assignedTo && (
+          {!isComponent && asset.assignedTo && (
             <ActionForm action={returnAssetAction} className="mt-4 space-y-2 border-t pt-4">
               <input type="hidden" name="assetId" value={asset.id} />
               <Select label="Registrar devolución: queda" name="status" defaultValue="EN_BODEGA">
@@ -243,7 +340,7 @@ export default async function AssetPage(props: PageProps<"/inventario/[id]">) {
           )}
         </Card>
 
-        <Card>
+        {!isComponent && <Card>
           <h2 className="mb-2 font-semibold">Cambiar estado</h2>
           <ActionForm action={changeAssetStatusAction} className="space-y-2">
             <input type="hidden" name="assetId" value={asset.id} />
@@ -254,7 +351,7 @@ export default async function AssetPage(props: PageProps<"/inventario/[id]">) {
             <SubmitButton variant="secondary" className="w-full">Guardar estado</SubmitButton>
           </ActionForm>
           <p className="mt-2 text-xs text-slate-500">Para dar de baja un elemento, primero registre su devolución. Un elemento dado de baja queda inactivo: la sincronización con OCS no lo reactiva.</p>
-        </Card>
+        </Card>}
       </aside>
     </div>
   );
