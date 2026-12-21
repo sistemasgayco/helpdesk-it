@@ -6,7 +6,7 @@ export const ASSET_STATUS_LABEL: Record<AssetStatus, string> = {
   EN_USO: "En uso",
   EN_BODEGA: "En bodega",
   EN_REPARACION: "En reparación",
-  DADO_DE_BAJA: "Dado de baja",
+  DADO_DE_BAJA: "Dado de baja (inactivo)",
 };
 
 export const ASSET_STATUS_STYLE: Record<AssetStatus, string> = {

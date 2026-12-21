@@ -8,6 +8,7 @@ import { ActionForm, SubmitButton } from "@/components/action-form";
 import { Button, Card, Field, Select } from "@/components/ui";
 import type { Prisma } from "@/generated/prisma/client";
 import { AssetFields, AssetStatusBadge } from "./asset-ui";
+import { STALE_DAYS, daysSince, staleCutoff } from "@/lib/ocs/sync";
 
 export const metadata = { title: "Inventario · Helpdesk IT" };
 
@@ -25,6 +26,7 @@ export default async function InventoryPage(props: PageProps<"/inventario">) {
   const persona = param(sp.persona, 40);
   const tipo = param(sp.tipo, 60);
   const q = param(sp.q, 100);
+  const sinReporte = param(sp.ocs) === "sin-reporte";
   const page = Math.max(1, Math.min(1000, Number(param(sp.pagina)) || 1));
 
   const where: Prisma.AssetWhereInput = {
@@ -33,10 +35,13 @@ export default async function InventoryPage(props: PageProps<"/inventario">) {
     ...(estado ? { status: estado } : param(sp.estado) === "todos" ? {} : { status: { not: "DADO_DE_BAJA" } }),
     ...(persona === "sin" ? { assignedToId: null } : persona ? { assignedToId: persona } : {}),
     ...(tipo ? { type: { equals: tipo, mode: "insensitive" } } : {}),
+    ...(sinReporte ? { ocs: { lastSeenAt: { lt: staleCutoff() } } } : {}),
     ...(q
       ? {
           OR: [
             { assetTag: { contains: q, mode: "insensitive" } },
+            { hostname: { contains: q, mode: "insensitive" } },
+            { area: { name: { contains: q, mode: "insensitive" } } },
             { serialNumber: { contains: q, mode: "insensitive" } },
             { brand: { contains: q, mode: "insensitive" } },
             { model: { contains: q, mode: "insensitive" } },
@@ -47,6 +52,8 @@ export default async function InventoryPage(props: PageProps<"/inventario">) {
       : {}),
   };
 
+  const ocsPending = await db.ocsComputer.count({ where: { assetId: null, ignored: false } });
+  const staleBefore = staleCutoff().getTime();
   const [total, assets, types, personName, formCompany] = await Promise.all([
     db.asset.count({ where }),
     db.asset.findMany({
@@ -55,7 +62,9 @@ export default async function InventoryPage(props: PageProps<"/inventario">) {
       skip: (page - 1) * PAGE_SIZE,
       take: PAGE_SIZE,
       select: {
-        id: true, assetTag: true, type: true, brand: true, model: true, serialNumber: true, status: true, location: true,
+        id: true, assetTag: true, type: true, brand: true, model: true, serialNumber: true, status: true, location: true, hostname: true,
+        area: { select: { name: true } },
+        ocs: { select: { lastSeenAt: true } },
         company: { select: { name: true } },
         assignedTo: { select: { id: true, name: true, jobTitle: true } },
         _count: { select: { tickets: true } },
@@ -77,16 +86,26 @@ export default async function InventoryPage(props: PageProps<"/inventario">) {
 
   const qs = (p: number) => {
     const u = new URLSearchParams();
-    for (const [k, val] of Object.entries({ empresa, estado: param(sp.estado), persona, tipo, q })) if (val) u.set(k, val);
+    for (const [k, val] of Object.entries({ empresa, estado: param(sp.estado), persona, tipo, q, ocs: sinReporte ? "sin-reporte" : "" })) if (val) u.set(k, val);
     u.set("pagina", String(p));
     return `/inventario?${u}`;
   };
 
   return (
     <div className="space-y-6">
-      <div>
-        <h1 className="text-2xl font-bold">Inventario tecnológico</h1>
-        <p className="text-slate-600">{personName ? `Elementos de ${personName.name}.` : "Quién tiene cada elemento, en todas las empresas."}</p>
+      <div className="flex flex-wrap items-end justify-between gap-3">
+        <div>
+          <h1 className="text-2xl font-bold">Inventario tecnológico</h1>
+          <p className="text-slate-600">
+            {sinReporte ? `Equipos que no reportan a OCS hace más de ${STALE_DAYS} días.` : personName ? `Elementos de ${personName.name}.` : "Quién tiene cada elemento, en todas las empresas."}
+          </p>
+        </div>
+        <div className="flex flex-wrap gap-2 text-sm">
+          <Link href="/inventario/ocs" className="rounded-lg border border-slate-300 px-3 py-2 font-medium hover:bg-slate-50">
+            OCS Inventory{ocsPending > 0 && <span className="ml-1.5 rounded-full bg-amber-500 px-1.5 text-xs text-white">{ocsPending}</span>}
+          </Link>
+          <Link href="/inventario/areas" className="rounded-lg border border-slate-300 px-3 py-2 font-medium hover:bg-slate-50">Áreas</Link>
+        </div>
       </div>
 
       <form method="get" className="flex flex-wrap items-end gap-3">
@@ -139,7 +158,12 @@ export default async function InventoryPage(props: PageProps<"/inventario">) {
               {assets.map((a) => (
                 <tr key={a.id} className="hover:bg-slate-50">
                   <td data-label="Código" className="px-4 py-3"><Link href={`/inventario/${a.id}`} className="font-medium text-blue-700 hover:underline">{a.assetTag}</Link></td>
-                  <td data-label="Elemento" className="px-4 py-3">{a.type}<span className="block text-xs text-slate-500">{[a.brand, a.model].filter(Boolean).join(" ")}</span></td>
+                  <td data-label="Elemento" className="px-4 py-3">
+                    {a.type}
+                    <span className="block text-xs text-slate-500">{[a.hostname, a.brand, a.model].filter(Boolean).join(" · ")}</span>
+                    {a.area && <span className="block text-xs text-slate-500">Área: {a.area.name}</span>}
+                    {a.ocs?.lastSeenAt && a.ocs.lastSeenAt.getTime() < staleBefore && <span className="block text-xs font-medium text-red-700">Sin reporte de OCS hace {daysSince(a.ocs.lastSeenAt)} días</span>}
+                  </td>
                   <td data-label="Serial" className="px-4 py-3 text-slate-600">{a.serialNumber ?? "—"}</td>
                   {!empresa && <td data-label="Empresa" className="px-4 py-3">{a.company.name}</td>}
                   <td data-label="Lo tiene" className="px-4 py-3">

@@ -20,6 +20,7 @@ Plataforma de mesa de ayuda IT multiempresa: gestión de tickets, inventario tec
 | Compras y repuestos: director de área (si aplica) → Gerencia → compra → recepción | Listo |
 | Avisos en la app (campana) y por correo de Microsoft 365 | Listo (correo al configurar `M365_*` en `.env`) |
 | Informes de KPI y ANS con gráficas y descarga CSV | Listo |
+| Sincronización con OCS Inventory (cada hora y manual), áreas y reglas de clasificación | Listo (al configurar `OCS_DB_*`) |
 | HTTPS | Pendiente |
 
 ### Correo de avisos (Microsoft 365)
@@ -35,6 +36,22 @@ o un buzón de servicio sin MFA restringido a SMTP.
 
 Los correos salen de una cola en la tabla `Notification`: si el envío falla se reintenta hasta 5 veces
 (la columna `emailError` guarda el motivo). Cada persona puede apagarlos en «Mi cuenta».
+
+### OCS Inventory
+
+En el servidor OCS (MariaDB), un usuario de solo lectura desde la IP del helpdesk:
+
+```sql
+CREATE USER 'helpdesk_ro'@'192.168.70.9' IDENTIFIED BY '...';
+GRANT SELECT ON ocsweb.* TO 'helpdesk_ro'@'192.168.70.9';
+```
+
+Configure `OCS_DB_*` en `.env` y reinicie. La sincronización (cada hora y con el botón de
+*Inventario → OCS Inventory*): empareja por hostname (único) y serial; actualiza solo datos
+técnicos (nunca estado, persona ni empresa; un elemento dado de baja sigue inactivo); los equipos
+nuevos van a la empresa/área de la primera regla que coincida (TAG, descripción, hostname o dominio)
+o quedan «Por clasificar». Nada se borra. Las sugerencias de persona salen del usuario de Windows
+(campo «Usuario de Windows» del usuario) o de su nombre en la descripción del equipo.
 
 ## Puesta en marcha en el servidor (Ubuntu, sin sudo)
 

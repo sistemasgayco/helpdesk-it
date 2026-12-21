@@ -9,7 +9,7 @@ export function AssetStatusBadge({ status }: { status: AssetStatus }) {
 const day = (d: Date | null | undefined) => (d ? d.toISOString().slice(0, 10) : "");
 
 type Values = {
-  assetTag?: string; type?: string; brand?: string | null; model?: string | null; serialNumber?: string | null; location?: string | null;
+  assetTag?: string; type?: string; hostname?: string | null; brand?: string | null; model?: string | null; serialNumber?: string | null; location?: string | null;
   supplier?: string | null; purchaseDate?: Date | null; warrantyUntil?: Date | null; cost?: { toString(): string } | number | null; notes?: string | null;
 };
 
@@ -22,6 +22,7 @@ export function AssetFields({ v = {} }: { v?: Values }) {
         <Field label="Tipo" name="type" required maxLength={60} list="asset-types" defaultValue={v.type ?? ""} placeholder="Computador portátil" />
         <Field label="Marca" name="brand" maxLength={60} defaultValue={v.brand ?? ""} />
         <Field label="Modelo" name="model" maxLength={80} defaultValue={v.model ?? ""} />
+        <Field label="Hostname (nombre del equipo)" name="hostname" maxLength={63} defaultValue={v.hostname ?? ""} placeholder="Solo computadores" />
         <Field label="Serial" name="serialNumber" maxLength={80} defaultValue={v.serialNumber ?? ""} />
         <Field label="Ubicación / sede" name="location" maxLength={120} defaultValue={v.location ?? ""} />
         <Field label="Proveedor" name="supplier" maxLength={120} defaultValue={v.supplier ?? ""} />

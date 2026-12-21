@@ -43,13 +43,15 @@ async function validHolder(userId: string, companyId: string) {
 }
 
 type AssetFields = {
-  assetTag: string; type: string; brand: string | null; model: string | null; serialNumber: string | null;
+  assetTag: string; type: string; hostname: string | null; brand: string | null; model: string | null; serialNumber: string | null;
   location: string | null; supplier: string | null; purchaseDate: Date | null; warrantyUntil: Date | null; cost: number | null; notes: string | null;
 };
 
 function readFields(fd: FormData): AssetFields | { error: string } {
   const assetTag = str(fd, "assetTag", 40).toUpperCase();
   const type = str(fd, "type", 60);
+  const hostname = str(fd, "hostname", 63).toUpperCase() || null;
+  if (hostname && !/^[A-Z0-9][A-Z0-9._-]{0,62}$/.test(hostname)) return { error: "Hostname no válido (letras, números, guion y punto)." };
   const purchaseDate = parseDate(str(fd, "purchaseDate", 10));
   const warrantyUntil = parseDate(str(fd, "warrantyUntil", 10));
   const cost = parseMoney(str(fd, "cost", 20));
@@ -58,7 +60,7 @@ function readFields(fd: FormData): AssetFields | { error: string } {
   if (purchaseDate === "invalid" || warrantyUntil === "invalid") return { error: "Fecha no válida." };
   if (cost === "invalid") return { error: "Costo no válido." };
   return {
-    assetTag, type,
+    assetTag, type, hostname,
     brand: str(fd, "brand", 60) || null,
     model: str(fd, "model", 80) || null,
     serialNumber: str(fd, "serialNumber", 80) || null,
@@ -77,6 +79,9 @@ export async function createAssetAction(_prev: FormState, fd: FormData): Promise
   if ("error" in f) return f;
   if (await db.asset.findUnique({ where: { companyId_assetTag: { companyId, assetTag: f.assetTag } }, select: { id: true } })) {
     return { error: `Ya existe un elemento con el código ${f.assetTag} en esta empresa.` };
+  }
+  if (f.hostname && (await db.asset.findUnique({ where: { hostname: f.hostname }, select: { id: true } }))) {
+    return { error: `Ya existe otro elemento con el hostname ${f.hostname}: el hostname no se puede repetir.` };
   }
 
   // Compra de la que proviene (opcional): debe ser de la misma empresa y estar comprada o recibida.
@@ -113,6 +118,9 @@ export async function updateAssetAction(_prev: FormState, fd: FormData): Promise
   if ("error" in f) return f;
   if (f.assetTag !== asset.assetTag && (await db.asset.findUnique({ where: { companyId_assetTag: { companyId: asset.companyId, assetTag: f.assetTag } } }))) {
     return { error: `Ya existe otro elemento con el código ${f.assetTag}.` };
+  }
+  if (f.hostname && f.hostname !== asset.hostname && (await db.asset.findFirst({ where: { hostname: f.hostname, id: { not: asset.id } }, select: { id: true } }))) {
+    return { error: `Ya existe otro elemento con el hostname ${f.hostname}: el hostname no se puede repetir.` };
   }
   const changed = (Object.keys(f) as (keyof AssetFields)[]).filter((k) => String(f[k] ?? "") !== String(asset[k] ?? ""));
   if (changed.length === 0) return { ok: "No hubo cambios." };

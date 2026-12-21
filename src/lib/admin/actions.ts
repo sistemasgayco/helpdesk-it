@@ -206,7 +206,15 @@ export async function updateUserAction(_prev: FormState, fd: FormData): Promise<
   const jobTitle = str(fd, "jobTitle", 120) || null;
   const canApprovePurchases = fd.get("canApprovePurchases") === "on";
   const directorId = str(fd, "directorId", 40) || null;
+  const areaId = str(fd, "areaId", 40) || null;
+  const windowsUser = str(fd, "windowsUser", 100) || null;
   if (!documentNumber) return { error: "Número de documento no válido." };
+  if (windowsUser && !/^[\w.\-\\@]+$/.test(windowsUser)) return { error: "Usuario de Windows no válido." };
+  if (areaId) {
+    const target = await db.user.findUnique({ where: { id: userId }, select: { role: true, memberships: { select: { companyId: true } } } });
+    const area = await db.area.findFirst({ where: { id: areaId, active: true }, select: { companyId: true } });
+    if (!area || !target || (target.role === "USUARIO" && !target.memberships.some((m) => m.companyId === area.companyId))) return { error: "El área no es de una empresa de esta persona." };
+  }
   if (directorId) {
     if (directorId === userId) return { error: "Una persona no puede ser su propio director." };
     if (!(await db.user.findFirst({ where: { id: directorId, active: true }, select: { id: true } }))) return { error: "El director elegido no está activo." };
@@ -225,7 +233,7 @@ export async function updateUserAction(_prev: FormState, fd: FormData): Promise<
   if (await db.user.findFirst({ where: { documentNumber, id: { not: userId } }, select: { id: true } })) return { error: "Otro usuario ya tiene ese documento." };
   if (await db.user.findFirst({ where: { email, id: { not: userId } }, select: { id: true } })) return { error: "Otro usuario ya tiene ese correo." };
 
-  await db.user.update({ where: { id: userId }, data: { documentNumber, name, email, jobTitle, canApprovePurchases, directorId } });
+  await db.user.update({ where: { id: userId }, data: { documentNumber, name, email, jobTitle, canApprovePurchases, directorId, areaId, windowsUser } });
   const docChanged = current.documentNumber !== documentNumber;
   // Si cambia el documento cambia el usuario de acceso: se cierran sus sesiones.
   if (docChanged && userId !== admin.userId) await revokeUserSessions(userId);

@@ -30,7 +30,7 @@ export default async function UsersPage(props: PageProps<"/admin/usuarios">) {
     ...(empresa === "ti" ? { role: { in: ["TECNICO", "ADMINISTRADOR"] } } : empresa ? { memberships: { some: { companyId: empresa } } } : {}),
   };
 
-  const [companies, users, directors] = await Promise.all([
+  const [companies, users, directors, areas] = await Promise.all([
     db.company.findMany({ where: { active: true }, select: { id: true, name: true }, orderBy: { name: "asc" } }),
     db.user.findMany({
       where,
@@ -38,13 +38,15 @@ export default async function UsersPage(props: PageProps<"/admin/usuarios">) {
       take: 300,
       select: {
         id: true, name: true, documentNumber: true, email: true, role: true, active: true,
-        mfaEnabled: true, mustChangePassword: true, lastLoginAt: true, jobTitle: true, canApprovePurchases: true, directorId: true,
+        mfaEnabled: true, mustChangePassword: true, lastLoginAt: true, jobTitle: true, canApprovePurchases: true, directorId: true, areaId: true, windowsUser: true,
+        area: { select: { name: true } },
         director: { select: { name: true } },
         _count: { select: { assets: true } },
         memberships: { select: { company: { select: { id: true, name: true } } }, orderBy: { company: { name: "asc" } } },
       },
     }),
     db.user.findMany({ where: { active: true }, select: { id: true, name: true, jobTitle: true }, orderBy: { name: "asc" } }),
+    db.area.findMany({ where: { active: true, company: { active: true } }, select: { id: true, name: true, companyId: true, company: { select: { name: true } } }, orderBy: [{ company: { name: "asc" } }, { name: "asc" }] }),
   ]);
 
   return (
@@ -125,6 +127,7 @@ export default async function UsersPage(props: PageProps<"/admin/usuarios">) {
                     <p className="text-slate-500">{u.email}</p>
                     {u.jobTitle && <p className="text-slate-500">Cargo: {u.jobTitle}</p>}
                     {u.director && <p className="text-slate-500">Director de área: {u.director.name}</p>}
+                    {u.area && <p className="text-slate-500">Área: {u.area.name}</p>}
                     {u._count.assets > 0 && <a href={`/inventario?persona=${u.id}`} className="text-xs text-blue-700 hover:underline">{u._count.assets} elemento(s) asignado(s)</a>}
                     <p className="text-xs text-slate-400">Último acceso: {u.lastLoginAt ? fmt.format(u.lastLoginAt) : "nunca"}</p>
                     <details className="mt-2">
@@ -138,6 +141,16 @@ export default async function UsersPage(props: PageProps<"/admin/usuarios">) {
                         <label className="flex items-center gap-2 text-sm">
                           <input type="checkbox" name="canApprovePurchases" defaultChecked={u.canApprovePurchases} className="size-4" /> Gerencia: aprueba compras
                         </label>
+                        {(() => {
+                          const mine = staff ? areas : areas.filter((a) => u.memberships.some((m) => m.company.id === a.companyId));
+                          return mine.length > 0 ? (
+                            <Select label="Área" name="areaId" defaultValue={u.areaId ?? ""}>
+                              <option value="">Sin área</option>
+                              {mine.map((a) => <option key={a.id} value={a.id}>{a.company.name} · {a.name}</option>)}
+                            </Select>
+                          ) : null;
+                        })()}
+                        <Field label="Usuario de Windows / dominio" name="windowsUser" defaultValue={u.windowsUser ?? ""} maxLength={100} placeholder="Ej.: jgonzalez" hint="Para sugerir sus equipos de OCS" />
                         <Select label="Director de área (aprueba sus compras antes que Gerencia)" name="directorId" defaultValue={u.directorId ?? ""}>
                           <option value="">Sin director: va directo a Gerencia</option>
                           {directors.filter((d) => d.id !== u.id).map((d) => <option key={d.id} value={d.id}>{d.name}{d.jobTitle ? ` · ${d.jobTitle}` : ""}</option>)}

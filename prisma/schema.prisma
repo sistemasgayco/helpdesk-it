@@ -63,6 +63,8 @@ model Company {
   tickets          Ticket[]
   assets           Asset[]
   purchaseRequests PurchaseRequest[]
+  areas            Area[]
+  ocsRules         OcsRule[]
 }
 
 model User {
@@ -113,6 +115,10 @@ model User {
   director          User?             @relation("AreaDirector", fields: [directorId], references: [id], onDelete: SetNull)
   directReports     User[]            @relation("AreaDirector")
   purchasesToReview PurchaseRequest[] @relation("PurchaseDirector")
+
+  areaId      String? // área a la que pertenece (para sugerir equipos de OCS)
+  area        Area?   @relation(fields: [areaId], references: [id], onDelete: SetNull)
+  windowsUser String? // usuario de Windows / dominio (para sugerir equipos de OCS)
 
   emailNotifications Boolean        @default(true) // recibir avisos también por correo
   notifications      Notification[]
@@ -272,6 +278,8 @@ model Asset {
   cost              Decimal?    @db.Decimal(14, 2)
   notes             String?
   purchaseRequestId String? // compra de la que salió
+  areaId            String? // área de la empresa donde está el elemento
+  hostname          String?     @unique // nombre del equipo (único); con él se empareja con OCS
   createdAt         DateTime    @default(now())
   updatedAt         DateTime    @updatedAt
 
@@ -280,6 +288,8 @@ model Asset {
   purchaseRequest PurchaseRequest? @relation(fields: [purchaseRequestId], references: [id], onDelete: SetNull)
   tickets         Ticket[]
   events          AssetEvent[]
+  area            Area?            @relation(fields: [areaId], references: [id], onDelete: SetNull)
+  ocs             OcsComputer?
 
   @@unique([companyId, assetTag])
   @@index([assignedToId])
@@ -292,20 +302,21 @@ enum AssetEventType {
   DEVUELTO
   ESTADO
   EDITADO
+  OCS // cambios detectados por la sincronización con OCS Inventory
 }
 
 // Historial de cada elemento: quién lo tuvo y qué le pasó.
 model AssetEvent {
   id        String         @id @default(cuid())
   assetId   String
-  actorId   String
+  actorId   String? // vacío = cambio automático (sincronización con OCS)
   type      AssetEventType
   fromValue String?
   toValue   String?
   note      String?
   createdAt DateTime       @default(now())
   asset     Asset          @relation(fields: [assetId], references: [id], onDelete: Cascade)
-  actor     User           @relation("AssetEventActor", fields: [actorId], references: [id])
+  actor     User?          @relation("AssetEventActor", fields: [actorId], references: [id])
 
   @@index([assetId, createdAt])
 }
@@ -520,4 +531,88 @@ model Notification {
 
   @@index([userId, readAt, createdAt])
   @@index([emailStatus, createdAt])
+}
+
+// Áreas de cada empresa (Contabilidad, Operaciones...).
+model Area {
+  id        String    @id @default(cuid())
+  companyId String
+  name      String
+  active    Boolean   @default(true)
+  company   Company   @relation(fields: [companyId], references: [id], onDelete: Cascade)
+  assets    Asset[]
+  users     User[]
+  ocsRules  OcsRule[]
+
+  @@unique([companyId, name])
+}
+
+// Copia de cada equipo reportado por OCS Inventory. Si ya está ligado a un
+// elemento del inventario (assetId), la sincronización actualiza sus datos técnicos.
+// Si no, queda "por clasificar" hasta que una regla o TI le asigne empresa.
+model OcsComputer {
+  id            String    @id @default(cuid())
+  ocsId         Int       @unique // hardware.ID en OCS
+  hostname      String    @unique
+  serialNumber  String?
+  manufacturer  String?
+  model         String?
+  chassis       String? // tipo de equipo según la BIOS (Notebook, Desktop...)
+  os            String?
+  cpu           String?
+  ramMb         Int?
+  diskGb        Int?
+  ipAddress     String?
+  macAddress    String?
+  lastUser      String? // último usuario de Windows que inició sesión
+  description   String? // descripción del equipo en Windows/OCS
+  tag           String? // TAG del agente OCS
+  domain        String?
+  lastSeenAt    DateTime? // último inventario recibido por OCS
+  firstSyncedAt DateTime  @default(now())
+  syncedAt      DateTime  @default(now())
+  ignored       Boolean   @default(false) // TI decidió no llevarlo al inventario
+  assetId       String?   @unique
+  asset         Asset?    @relation(fields: [assetId], references: [id], onDelete: SetNull)
+}
+
+enum OcsRuleField {
+  TAG
+  DESCRIPCION
+  HOSTNAME
+  DOMINIO
+}
+
+enum OcsRuleOp {
+  IGUAL
+  CONTIENE
+  EMPIEZA
+}
+
+// Regla para clasificar equipos nuevos de OCS en empresa (y área).
+model OcsRule {
+  id        String       @id @default(cuid())
+  field     OcsRuleField
+  op        OcsRuleOp    @default(CONTIENE)
+  value     String
+  companyId String
+  areaId    String?
+  priority  Int          @default(100) // menor número = se evalúa primero
+  createdAt DateTime     @default(now())
+  company   Company      @relation(fields: [companyId], references: [id], onDelete: Cascade)
+  area      Area?        @relation(fields: [areaId], references: [id], onDelete: SetNull)
+}
+
+// Historial de sincronizaciones con OCS.
+model OcsSyncRun {
+  id         String    @id @default(cuid())
+  startedAt  DateTime  @default(now())
+  finishedAt DateTime?
+  trigger    String // "automática" o nombre de quien la lanzó
+  ok         Boolean?
+  seen       Int       @default(0)
+  created    Int       @default(0) // elementos nuevos en el inventario
+  updated    Int       @default(0) // elementos con datos técnicos actualizados
+  pending    Int       @default(0) // equipos por clasificar
+  error      String?
 }
