@@ -19,6 +19,7 @@ export type AuditAction =
   | "company.created"
   | "company.updated"
   | "user.created"
+  | "user.welcome"
   | "user.added"
   | "user.role_changed"
   | "user.removed"

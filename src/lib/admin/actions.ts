@@ -2,6 +2,9 @@
 // Acciones de administración. Solo las puede ejecutar un ADMINISTRADOR de TI;
 // cada acción lo comprueba en el servidor y queda en la auditoría.
 import { revalidatePath } from "next/cache";
+import { after } from "next/server";
+import { mailConfigured } from "@/lib/notify/mail";
+import { sendWelcome, sendWelcomeBatch, welcomeBatchRunning, welcomePendingWhere } from "./welcome";
 import { db } from "@/lib/db";
 import { audit } from "@/lib/audit";
 import { requireAdmin } from "@/lib/auth/dal";
@@ -334,4 +337,33 @@ export async function saveBusinessHoursAction(_prev: FormState, fd: FormData): P
   await audit({ action: "settings.business_hours", actorId: admin.userId });
   revalidatePath("/admin/horario");
   return { ok: "Horario guardado. Se usa en los cálculos de ANS desde ahora." };
+}
+
+// --- Correo de bienvenida ---------------------------------------------------------
+
+/** Envía (o reenvía) la bienvenida con contraseña temporal a una persona que aún no ha entrado. */
+export async function sendWelcomeAction(_prev: FormState, fd: FormData): Promise<FormState> {
+  const admin = await requireAdmin();
+  if (!mailConfigured()) return { error: "El correo no está configurado en el archivo .env del servidor." };
+  const r = await sendWelcome(str(fd, "userId", 40), admin.userId);
+  if (!r.ok) return { error: `No se pudo enviar: ${r.error}` };
+  return done("Correo de bienvenida enviado.");
+}
+
+/** Envía la bienvenida a todos los que aún no la han recibido (opcionalmente de una empresa). Corre en segundo plano. */
+export async function sendWelcomeAllAction(_prev: FormState, fd: FormData): Promise<FormState> {
+  const admin = await requireAdmin();
+  if (!mailConfigured()) return { error: "El correo no está configurado en el archivo .env del servidor." };
+  if (fd.get("confirm") !== "on") return { error: "Marque la casilla para confirmar el envío." };
+  if (welcomeBatchRunning()) return { error: "Ya hay un envío en curso. Espere el aviso de que terminó." };
+  const companyId = str(fd, "companyId", 40);
+  const users = await db.user.findMany({
+    where: { ...welcomePendingWhere, role: "USUARIO", ...(companyId ? { memberships: { some: { companyId } } } : {}) },
+    select: { id: true },
+    orderBy: { name: "asc" },
+  });
+  if (users.length === 0) return { error: "No hay personas pendientes de recibir la bienvenida." };
+  after(() => sendWelcomeBatch(users.map((u) => u.id), admin.userId));
+  const minutes = Math.ceil(users.length / 25);
+  return done(`Enviando ${users.length} correo(s) de bienvenida. Tardará unos ${minutes} minuto(s); le llegará un aviso al terminar.`);
 }

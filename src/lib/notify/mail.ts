@@ -110,9 +110,9 @@ export function appUrl(path = "") {
 const esc = (s: string) => s.replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]!);
 
 /** Correo sencillo y legible en Outlook (tablas y estilos en línea). */
-export function emailHtml(title: string, body: string | null, link: string | null) {
+export function emailHtml(title: string, body: string | null, link: string | null, footer = "Recibe este correo porque tiene activados los avisos por correo. Puede desactivarlos en «Mi cuenta».") {
   const button = link
-    ? `<p style="margin:24px 0"><a href="${esc(appUrl(link))}" style="background:#1d4ed8;color:#ffffff;padding:10px 18px;border-radius:6px;text-decoration:none;font-weight:600">Abrir en Helpdesk IT</a></p>`
+    ? `<p style="margin:24px 0"><a href="${esc(appUrl(link))}" style="background:#1d4ed8;color:#ffffff;padding:10px 18px;border-radius:6px;text-decoration:none;font-weight:600">${link === "/login" ? "Entrar a Helpdesk IT" : "Abrir en Helpdesk IT"}</a></p>`
     : "";
   return `<!doctype html><html><body style="margin:0;background:#f1f5f9;font-family:Segoe UI,Arial,sans-serif;color:#0f172a">
 <table role="presentation" width="100%" cellpadding="0" cellspacing="0"><tr><td align="center" style="padding:24px">
@@ -121,7 +121,7 @@ export function emailHtml(title: string, body: string | null, link: string | nul
 <h1 style="margin:0 0 12px;font-size:18px">${esc(title)}</h1>
 ${body ? `<p style="margin:0;white-space:pre-line;line-height:1.5">${esc(body)}</p>` : ""}
 ${button}
-<p style="margin:24px 0 0;font-size:12px;color:#64748b">Recibe este correo porque tiene activados los avisos por correo. Puede desactivarlos en «Mi cuenta».</p>
+<p style="margin:24px 0 0;font-size:12px;color:#64748b">${esc(footer)}</p>
 </td></tr></table></td></tr></table></body></html>`;
 }
 

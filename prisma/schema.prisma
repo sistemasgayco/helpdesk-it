@@ -88,6 +88,7 @@ model User {
   mustChangePassword Boolean   @default(false)
   passwordChangedAt  DateTime?
   lastLoginAt        DateTime?
+  welcomeSentAt      DateTime? // cuándo se le envió el correo de bienvenida con su contraseña temporal
   mfaEnabled         Boolean   @default(false)
   mfaSecretEnc       String? // secreto TOTP cifrado con AES-256-GCM
   mfaLastUsedStep    Int? // evita reutilizar el mismo código TOTP
