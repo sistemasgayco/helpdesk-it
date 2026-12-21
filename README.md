@@ -12,13 +12,25 @@ Plataforma de mesa de ayuda IT multiempresa: gestión de tickets, inventario tec
 
 | Módulo | Estado |
 | --- | --- |
-| Empresas y usuarios con rol por empresa | Modelo de datos listo |
-| Tickets: crear, seguir, asignar, estados, prioridades, categorías, notas internas, historial | Listo |
-| Inventario tecnológico (activos asignados a usuarios) | Modelo de datos listo |
-| Solicitudes y aprobación de compras | Modelo de datos listo |
 | Inicio de sesión con MFA, empresas y permisos por rol | Listo |
 | Administración de empresas, usuarios y auditoría | Listo |
-| Interfaz de cada módulo | Pendiente |
+| Tickets: estados, prioridades, categorías con ANS en horas hábiles, observadores, historial | Listo |
+| Grupos de técnicos con asignación automática por menor carga | Listo |
+| Inventario tecnológico y elementos de cada usuario | Listo |
+| Compras y repuestos: director de área (si aplica) → Gerencia → compra → recepción | Listo |
+| Avisos en la app (campana) y por correo de Microsoft 365 | Listo (correo al configurar `M365_*` en `.env`) |
+| Informes de KPI y ANS con gráficas y descarga CSV | Listo |
+| HTTPS | Pendiente |
+
+### Correo por Microsoft 365
+
+1. En Entra ID registre una aplicación, agregue el permiso **de aplicación** `Mail.Send`
+   de Microsoft Graph y otorgue consentimiento de administrador. Cree un secreto de cliente.
+2. Ponga `M365_TENANT_ID`, `M365_CLIENT_ID`, `M365_CLIENT_SECRET`, `M365_SENDER` y `APP_URL`
+   en `.env` (ver `.env.example`) y reinicie el servicio.
+3. Los correos salen de una cola en la tabla `Notification`: si Microsoft falla se reintenta
+   hasta 5 veces (columna `emailError` con el motivo). Cada persona puede apagarlos en «Mi cuenta».
+   Recomendado: limitar la aplicación a ese buzón con una *Application Access Policy* de Exchange.
 
 ## Puesta en marcha en el servidor (Ubuntu, sin sudo)
 

@@ -2,9 +2,16 @@ import Link from "next/link";
 import { db } from "@/lib/db";
 import { isStaff, requireCompany, requireUser, ROLE_LABEL } from "@/lib/auth/dal";
 import { visibleTicketsWhere } from "@/lib/tickets/access";
-import { visiblePurchasesWhere } from "@/lib/purchases/access";
+import { toDecideWhere } from "@/lib/purchases/access";
 import { OPEN_STATUSES } from "@/lib/tickets/labels";
 import { Alert, Card } from "@/components/ui";
+import { parseFilters, ticketReport } from "@/lib/reports/data";
+import { STATUS_LABEL } from "@/lib/tickets/labels";
+import { formatMinutes } from "@/lib/sla/calendar";
+import { HBars, SegmentedBar, Stat } from "@/components/charts";
+import { LineChart } from "@/components/line-chart";
+
+const shortDay = new Intl.DateTimeFormat("es-CO", { day: "numeric", month: "short", timeZone: "UTC" });
 import type { Prisma } from "@/generated/prisma/client";
 
 export const metadata = { title: "Panel · Helpdesk IT" };
@@ -34,12 +41,14 @@ export default async function PanelPage(props: PageProps<"/panel">) {
       ];
 
   // Gerencia: compras que esperan su decisión. TI: compras aprobadas por gestionar.
-  const pScope = visiblePurchasesWhere(user);
   const [toApprove, toBuy, myAssets] = await Promise.all([
-    user.canApprovePurchases && pScope ? db.purchaseRequest.count({ where: { AND: [pScope, { status: "PENDIENTE", requesterId: { not: user.id } }] } }) : 0,
+    db.purchaseRequest.count({ where: toDecideWhere(user) }),
     staff ? db.purchaseRequest.count({ where: { status: { in: ["APROBADA", "COMPRADA"] }, company: { active: true } } }) : 0,
     staff ? 0 : db.asset.count({ where: { assignedToId: user.id, company: { active: true } } }),
   ]);
+
+  // TI: indicadores de los últimos 30 días con gráficas.
+  const report = staff ? await ticketReport(parseFilters({})) : null;
 
   return (
     <div className="space-y-6">
@@ -69,7 +78,7 @@ export default async function PanelPage(props: PageProps<"/panel">) {
       </div>
       <div className="flex flex-col gap-3">
         {toApprove > 0 && (
-          <Link href="/compras?estado=PENDIENTE"><Alert kind="info">Tiene <strong>{toApprove}</strong> solicitud(es) de compra esperando su aprobación.</Alert></Link>
+          <Link href="/compras?estado=por-decidir"><Alert kind="info">Tiene <strong>{toApprove}</strong> solicitud(es) de compra esperando su aprobación.</Alert></Link>
         )}
         {toBuy > 0 && (
           <Link href="/compras"><Alert kind="info"><strong>{toBuy}</strong> compra(s) aprobadas por comprar o recibir.</Alert></Link>
@@ -78,6 +87,40 @@ export default async function PanelPage(props: PageProps<"/panel">) {
           <Link href="/mis-elementos" className="text-sm text-blue-700 hover:underline">Ver mis elementos tecnológicos ({myAssets})</Link>
         )}
       </div>
+      {report && (
+        <>
+          <div className="flex flex-wrap items-baseline justify-between gap-2 pt-2">
+            <h2 className="text-lg font-semibold">Últimos 30 días</h2>
+            <Link href="/informes" className="text-sm text-blue-700 hover:underline">Ver informes completos →</Link>
+          </div>
+          <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
+            <Stat label="Creados" value={report.kpi.created} />
+            <Stat label="Resueltos" value={report.kpi.resolved} />
+            <Stat label="Cumplimiento de ANS" value={report.kpi.slaPct === null ? "—" : `${Math.round(report.kpi.slaPct)}%`} tone={report.kpi.slaPct === null ? undefined : report.kpi.slaPct >= 90 ? "good" : report.kpi.slaPct < 75 ? "bad" : undefined} />
+            <Stat label="Solución promedio" value={report.kpi.resolutionMin === null ? "—" : formatMinutes(report.kpi.resolutionMin)} hint="horas hábiles" />
+          </div>
+          <div className="grid gap-6 xl:grid-cols-3 [&>*]:min-w-0">
+            <Card className="xl:col-span-2">
+              <h3 className="mb-3 font-semibold">Tickets creados y resueltos por día</h3>
+              <LineChart
+                labels={report.series.map((x) => shortDay.format(new Date(x.key)))}
+                series={[{ name: "Creados", values: report.series.map((x) => x.created) }, { name: "Resueltos", values: report.series.map((x) => x.resolved) }]}
+                caption="Tickets creados y resueltos en los últimos 30 días"
+              />
+            </Card>
+            <div className="space-y-6">
+              <Card>
+                <h3 className="mb-3 font-semibold">Abiertos por estado</h3>
+                <SegmentedBar parts={report.openByStatus.map(([st, n]) => ({ label: STATUS_LABEL[st], value: n }))} />
+              </Card>
+              <Card>
+                <h3 className="mb-3 font-semibold">Por categoría</h3>
+                <HBars rows={report.byCategory} max={5} />
+              </Card>
+            </div>
+          </div>
+        </>
+      )}
     </div>
   );
 }

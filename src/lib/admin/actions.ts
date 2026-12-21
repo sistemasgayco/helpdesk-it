@@ -205,7 +205,18 @@ export async function updateUserAction(_prev: FormState, fd: FormData): Promise<
   const email = str(fd, "email", 254).toLowerCase();
   const jobTitle = str(fd, "jobTitle", 120) || null;
   const canApprovePurchases = fd.get("canApprovePurchases") === "on";
+  const directorId = str(fd, "directorId", 40) || null;
   if (!documentNumber) return { error: "Número de documento no válido." };
+  if (directorId) {
+    if (directorId === userId) return { error: "Una persona no puede ser su propio director." };
+    if (!(await db.user.findFirst({ where: { id: directorId, active: true }, select: { id: true } }))) return { error: "El director elegido no está activo." };
+    // Evita ciclos (A dirige a B y B dirige a A).
+    let cur: string | null = directorId;
+    for (let i = 0; cur && i < 20; i++) {
+      if (cur === userId) return { error: "Esa asignación crearía un ciclo de directores." };
+      cur = (await db.user.findUnique({ where: { id: cur }, select: { directorId: true } }))?.directorId ?? null;
+    }
+  }
   if (name.length < 2) return { error: "Escriba el nombre completo." };
   if (!EMAIL_RE.test(email)) return { error: "Correo no válido." };
 
@@ -214,11 +225,11 @@ export async function updateUserAction(_prev: FormState, fd: FormData): Promise<
   if (await db.user.findFirst({ where: { documentNumber, id: { not: userId } }, select: { id: true } })) return { error: "Otro usuario ya tiene ese documento." };
   if (await db.user.findFirst({ where: { email, id: { not: userId } }, select: { id: true } })) return { error: "Otro usuario ya tiene ese correo." };
 
-  await db.user.update({ where: { id: userId }, data: { documentNumber, name, email, jobTitle, canApprovePurchases } });
+  await db.user.update({ where: { id: userId }, data: { documentNumber, name, email, jobTitle, canApprovePurchases, directorId } });
   const docChanged = current.documentNumber !== documentNumber;
   // Si cambia el documento cambia el usuario de acceso: se cierran sus sesiones.
   if (docChanged && userId !== admin.userId) await revokeUserSessions(userId);
-  await audit({ action: "user.updated", actorId: admin.userId, targetId: userId, detail: { documentChanged: docChanged, jobTitle, canApprovePurchases } });
+  await audit({ action: "user.updated", actorId: admin.userId, targetId: userId, detail: { documentChanged: docChanged, jobTitle, canApprovePurchases, directorId } });
   return done(docChanged ? `Datos guardados. Ahora inicia sesión con el documento ${documentNumber}.` : "Datos guardados.");
 }
 

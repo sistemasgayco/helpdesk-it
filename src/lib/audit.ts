@@ -41,6 +41,7 @@ export type AuditAction =
   | "asset.returned"
   | "purchase.created"
   | "purchase.approved"
+  | "purchase.director_approved"
   | "purchase.rejected"
   | "purchase.cancelled"
   | "purchase.purchased"

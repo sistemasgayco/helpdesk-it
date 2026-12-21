@@ -2,6 +2,8 @@ import { db } from "@/lib/db";
 import { requireUser } from "@/lib/auth/dal";
 import { changePasswordAction, regenerateRecoveryCodesAction, revokeOtherSessionsAction } from "@/lib/auth/actions";
 import { ActionForm, SubmitButton } from "@/components/action-form";
+import { setEmailPreferenceAction } from "@/lib/notify/actions";
+import { mailConfigured } from "@/lib/notify/mail";
 import { PasswordFields } from "@/components/password-fields";
 import { Alert, Button, Card, Field } from "@/components/ui";
 
@@ -21,6 +23,7 @@ export default async function AccountPage(props: PageProps<"/cuenta">) {
     db.mfaRecoveryCode.count({ where: { userId: s.userId, usedAt: null } }),
   ]);
 
+  const emailOn = (await db.user.findUnique({ where: { id: s.user.id }, select: { emailNotifications: true } }))?.emailNotifications ?? true;
   return (
     <div className="grid gap-6 lg:grid-cols-2 [&>*]:min-w-0">
       <div className="lg:col-span-2">
@@ -37,6 +40,21 @@ export default async function AccountPage(props: PageProps<"/cuenta">) {
       </Card>
 
       <div className="space-y-6">
+        <Card>
+          <h2 className="font-semibold">Avisos por correo</h2>
+          <p className="mt-1 text-sm text-slate-600">
+            Las novedades de sus tickets y compras siempre aparecen en la campana. Si lo activa, también le llegan a {s.user.email}.
+            {!mailConfigured() && " (El envío de correos aún no está configurado en el servidor.)"}
+          </p>
+          <ActionForm action={setEmailPreferenceAction} className="mt-3 space-y-3">
+            <label className="flex items-center gap-2 text-sm">
+              <input type="checkbox" name="emailNotifications" defaultChecked={emailOn} className="size-4" />
+              Recibir avisos por correo
+            </label>
+            <SubmitButton variant="secondary">Guardar</SubmitButton>
+          </ActionForm>
+        </Card>
+
         <Card>
           <h2 className="font-semibold">Verificación en dos pasos</h2>
           <p className="mt-1 text-sm text-slate-600">

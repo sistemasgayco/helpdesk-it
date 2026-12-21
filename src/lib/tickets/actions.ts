@@ -42,7 +42,16 @@ async function categoryLabel(categoryId: string | null) {
   const c = await db.ticketCategory.findUnique({ where: { id: categoryId }, select: { name: true, parent: { select: { name: true } } } });
   return c ? (c.parent ? `${c.parent.name} › ${c.name}` : c.name) : null;
 }
-import { parsePriority, parseStatus } from "./labels";
+import { STATUS_LABEL, parsePriority, parseStatus } from "./labels";
+import { notify, staffIds, ticketAudience } from "@/lib/notify/notify";
+
+/** Avisa a quienes siguen el ticket (solicitante, responsable, observadores), menos a quien hizo el cambio. */
+async function tellTicket(ticketId: string, actorId: string, title: (t: { number: number; title: string }) => string, body: string | null, opts: { staffOnly?: boolean; extra?: (string | null)[] } = {}) {
+  const t = await db.ticket.findUnique({ where: { id: ticketId }, select: { number: true, title: true, company: { select: { name: true } } } });
+  if (!t) return;
+  const to = [...(await ticketAudience(ticketId, { staffOnly: opts.staffOnly })), ...(opts.extra ?? [])];
+  await notify(to, { title: title(t), body: [`«${t.title}» · ${t.company.name}`, body].filter(Boolean).join("\n"), link: `/tickets/${ticketId}` }, actorId);
+}
 
 function str(fd: FormData, name: string, max = 200): string {
   const v = fd.get(name);
@@ -124,6 +133,10 @@ export async function createTicketAction(_prev: FormState, fd: FormData): Promis
   // Grupo de la categoría y técnico con menos carga.
   await autoRouteTicket(ticket.id, v.user.id);
   await recomputeTicketSla(ticket.id);
+  const routed = await db.ticket.findUnique({ where: { id: ticket.id }, select: { assigneeId: true } });
+  // Sin responsable: avisa a todo el personal de TI para que alguien lo tome.
+  if (!routed?.assigneeId) await notify(await staffIds(), { title: `Nuevo ticket sin asignar #${ticket.number}`, body: `«${title}» · ${v.user.name}`, link: `/tickets/${ticket.id}` }, v.user.id);
+  if (requesterId !== v.user.id) await notify([requesterId], { title: `TI registró el ticket #${ticket.number} a su nombre`, body: `«${title}»`, link: `/tickets/${ticket.id}` }, v.user.id);
   redirect(`/tickets/${ticket.id}`);
 }
 
@@ -153,6 +166,7 @@ export async function addCommentAction(_prev: FormState, fd: FormData): Promise<
     }
   });
   if (!staff && ticket.status === "EN_ESPERA") await recomputeTicketSla(ticket.id);
+  await tellTicket(ticket.id, s.user.id, (t) => `${internal ? "Nota interna" : "Nuevo comentario"} en el ticket #${t.number}`, `${s.user.name}: ${body.length > 300 ? body.slice(0, 300) + "…" : body}`, { staffOnly: internal });
   revalidatePath(`/tickets/${ticket.id}`);
   return { ok: internal ? "Nota interna agregada." : "Comentario agregado." };
 }
@@ -221,6 +235,12 @@ export async function updateTicketAction(_prev: FormState, fd: FormData): Promis
   // técnico eligió a mano un responsable, se respeta.
   if (categoryId !== ticket.categoryId) await autoRouteTicket(ticket.id, s.user.id, { keepAssignee: assigneeId !== ticket.assigneeId });
   await recomputeTicketSla(ticket.id);
+  if (assigneeId && assigneeId !== ticket.assigneeId) {
+    await notify([assigneeId], { title: `Se le asignó el ticket #${ticket.number}`, body: `«${ticket.title}» · ${ticket.company.name}\nAsignado por ${s.user.name}.`, link: `/tickets/${ticket.id}` }, s.user.id);
+  }
+  if (status !== ticket.status) {
+    await tellTicket(ticket.id, s.user.id, (t) => `Ticket #${t.number}: ${STATUS_LABEL[status]}`, status === "RESUELTO" ? "TI marcó el ticket como resuelto. Confirme la solución o reábralo si el problema sigue." : status === "EN_ESPERA" ? "TI espera su respuesta para continuar." : `Cambio hecho por ${s.user.name}.`);
+  }
   revalidatePath(`/tickets/${ticket.id}`);
   return { ok: "Ticket actualizado." };
 }
@@ -240,6 +260,7 @@ export async function takeTicketAction(fd: FormData) {
         : []),
     ]);
     await recomputeTicketSla(ticket.id);
+    await tellTicket(ticket.id, s.user.id, (t) => `${s.user.name} tomó el ticket #${t.number}`, null);
   }
   redirect(`/tickets/${ticket.id}`);
 }
@@ -264,6 +285,7 @@ export async function requesterDecisionAction(_prev: FormState, fd: FormData): P
     ...(reason ? [db.ticketComment.create({ data: { ticketId: ticket.id, authorId: s.user.id, body: reason } })] : []),
   ]);
   await recomputeTicketSla(ticket.id);
+  await tellTicket(ticket.id, s.user.id, (t) => (to === "CERRADO" ? `El solicitante cerró el ticket #${t.number}` : `El solicitante reabrió el ticket #${t.number}`), reason ? `${s.user.name}: ${reason.slice(0, 300)}` : null);
   revalidatePath(`/tickets/${ticket.id}`);
   return { ok: to === "CERRADO" ? "Gracias. El ticket quedó cerrado." : "El ticket se reabrió." };
 }
@@ -296,6 +318,7 @@ export async function addWatcherAction(_prev: FormState, fd: FormData): Promise<
     db.ticketWatcher.create({ data: { ticketId: ticket.id, userId, addedById: s.user.id } }),
     db.ticketEvent.create({ data: { ticketId: ticket.id, actorId: s.user.id, type: "OBSERVADOR", toValue: candidate.name } }),
   ]);
+  await notify([userId], { title: `Ahora observa el ticket #${ticket.number}`, body: `«${ticket.title}» · ${ticket.company.name}\nLo agregó ${s.user.name}. Recibirá los avisos de este ticket.`, link: `/tickets/${ticket.id}` }, s.user.id);
   revalidatePath(`/tickets/${ticket.id}`);
   return { ok: `${candidate.name} ahora observa el ticket.` };
 }

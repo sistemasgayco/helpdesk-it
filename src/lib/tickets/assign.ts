@@ -4,6 +4,7 @@ import "server-only";
 // abiertos; si hay empate, al que lleva más tiempo sin recibir uno.
 import { db } from "@/lib/db";
 import { OPEN_STATUSES } from "./labels";
+import { notify } from "@/lib/notify/notify";
 
 /** Grupo que atiende una categoría: el suyo o, si no tiene, el de su categoría padre. */
 export async function groupForCategory(categoryId: string | null) {
@@ -47,7 +48,7 @@ export async function pickLeastLoaded(groupId: string) {
 export async function autoRouteTicket(ticketId: string, actorId: string, opts: { keepAssignee?: boolean } = {}) {
   const t = await db.ticket.findUnique({
     where: { id: ticketId },
-    select: { id: true, categoryId: true, groupId: true, assigneeId: true, status: true, assignee: { select: { name: true } } },
+    select: { id: true, number: true, title: true, categoryId: true, groupId: true, assigneeId: true, status: true, assignee: { select: { name: true } }, company: { select: { name: true } } },
   });
   if (!t || t.status === "CERRADO" || t.status === "RESUELTO") return null;
   const group = await groupForCategory(t.categoryId);
@@ -67,6 +68,7 @@ export async function autoRouteTicket(ticketId: string, actorId: string, opts: {
     ops.push(db.ticketEvent.create({ data: { ticketId: t.id, actorId, type: "GRUPO", toValue: group.name } }));
   }
   let assigned: string | null = null;
+  let assignedId: string | null = null;
   // Si el responsable actual pertenece al nuevo grupo, se respeta.
   const currentInGroup = t.assigneeId
     ? !!(await db.techGroupMember.findUnique({ where: { groupId_userId: { groupId: group.id, userId: t.assigneeId } } }))
@@ -78,8 +80,12 @@ export async function autoRouteTicket(ticketId: string, actorId: string, opts: {
       // fromValue "AUTO" marca la asignación automática en el historial.
       ops.push(db.ticketEvent.create({ data: { ticketId: t.id, actorId, type: "ASIGNACION", fromValue: "AUTO", toValue: tech.name } }));
       assigned = tech.name;
+      assignedId = tech.id;
     }
   }
   if (ops.length) await db.$transaction(ops);
+  if (assignedId) {
+    await notify([assignedId], { title: `Se le asignó el ticket #${t.number} (${group.name})`, body: `«${t.title}» · ${t.company.name}\nAsignación automática por menor carga.`, link: `/tickets/${t.id}` });
+  }
   return assigned;
 }

@@ -42,7 +42,8 @@ enum AssetStatus {
 
 enum PurchaseStatus {
   BORRADOR
-  PENDIENTE
+  PENDIENTE_DIRECTOR // espera aprobación del director de área
+  PENDIENTE // espera aprobación de Gerencia
   APROBADA
   RECHAZADA
   COMPRADA
@@ -105,6 +106,16 @@ model User {
   assets            Asset[]
   purchaseRequests  PurchaseRequest[]  @relation("PurchaseRequester")
   purchaseApprovals PurchaseApproval[]
+
+  // Director de área: si está definido, las compras que solicita esta persona
+  // pasan primero por su aprobación y después por Gerencia.
+  directorId        String?
+  director          User?             @relation("AreaDirector", fields: [directorId], references: [id], onDelete: SetNull)
+  directReports     User[]            @relation("AreaDirector")
+  purchasesToReview PurchaseRequest[] @relation("PurchaseDirector")
+
+  emailNotifications Boolean        @default(true) // recibir avisos también por correo
+  notifications      Notification[]
 }
 
 // Empresas a las que pertenece un usuario final (rol USUARIO).
@@ -344,11 +355,13 @@ model PurchaseRequest {
   purchasedAt     DateTime?
   receivedAt      DateTime?
   selectedQuoteId String? // cotización elegida por Gerencia
+  directorId      String? // director de área que debe aprobar primero (copiado al crear la solicitud)
   createdAt       DateTime       @default(now())
   updatedAt       DateTime       @updatedAt
 
   company     Company            @relation(fields: [companyId], references: [id], onDelete: Cascade)
   requester   User               @relation("PurchaseRequester", fields: [requesterId], references: [id])
+  director    User?              @relation("PurchaseDirector", fields: [directorId], references: [id], onDelete: SetNull)
   ticket      Ticket?            @relation(fields: [ticketId], references: [id], onDelete: SetNull)
   items       PurchaseItem[]
   approvals   PurchaseApproval[]
@@ -373,6 +386,7 @@ model PurchaseApproval {
   id         String          @id @default(cuid())
   requestId  String
   approverId String
+  stage      ApprovalStage   @default(GERENCIA)
   approved   Boolean
   comment    String?
   decidedAt  DateTime        @default(now())
@@ -475,4 +489,35 @@ model AuditLog {
 
   @@index([companyId, createdAt])
   @@index([actorId, createdAt])
+}
+
+enum ApprovalStage {
+  DIRECTOR
+  GERENCIA
+}
+
+enum EmailStatus {
+  NO_APLICA // el usuario no quiere correos o no hay correo configurado al crearla
+  PENDIENTE
+  ENVIADO
+  FALLIDO
+}
+
+// Avisos para cada persona (campana en la app y, si aplica, correo).
+model Notification {
+  id          String      @id @default(cuid())
+  userId      String
+  title       String
+  body        String?
+  link        String? // ruta dentro de la app, p. ej. /tickets/abc
+  readAt      DateTime?
+  createdAt   DateTime    @default(now())
+  emailStatus EmailStatus @default(NO_APLICA)
+  emailTries  Int         @default(0)
+  emailError  String?
+  emailedAt   DateTime?
+  user        User        @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId, readAt, createdAt])
+  @@index([emailStatus, createdAt])
 }

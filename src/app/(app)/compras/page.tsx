@@ -2,8 +2,8 @@ import Link from "next/link";
 import { redirect } from "next/navigation";
 import { db } from "@/lib/db";
 import { isStaff, requireUser } from "@/lib/auth/dal";
-import { visiblePurchasesWhere } from "@/lib/purchases/access";
-import { PURCHASE_KIND_LABEL, PURCHASE_STATUSES, PURCHASE_STATUS_LABEL, money, parsePurchaseStatus } from "@/lib/purchases/labels";
+import { canSeePurchases, toDecideWhere, visiblePurchasesWhere } from "@/lib/purchases/access";
+import { OPEN_PURCHASE_STATUSES, PURCHASE_KIND_LABEL, PURCHASE_STATUSES, PURCHASE_STATUS_LABEL, money, parsePurchaseStatus } from "@/lib/purchases/labels";
 import { Button, Card, Select } from "@/components/ui";
 import type { Prisma } from "@/generated/prisma/client";
 import { PurchaseStatusBadge } from "./badges";
@@ -16,8 +16,9 @@ const param = (v: string | string[] | undefined, max = 60) => (typeof v === "str
 
 export default async function PurchasesPage(props: PageProps<"/compras">) {
   const s = await requireUser();
+  if (!(await canSeePurchases(s.user))) redirect("/panel?sin-permiso=1");
   const scope = visiblePurchasesWhere(s.user);
-  if (!scope) redirect("/panel?sin-permiso=1");
+  const mine = toDecideWhere(s.user);
   const staff = isStaff(s.user.role);
   const sp = await props.searchParams;
 
@@ -27,8 +28,9 @@ export default async function PurchasesPage(props: PageProps<"/compras">) {
     orderBy: { name: "asc" },
   });
   const empresa = companies.some((c) => c.id === param(sp.empresa)) ? param(sp.empresa) : "";
-  // Gerencia entra directo a lo que tiene por aprobar.
-  const estadoRaw = param(sp.estado) || (s.user.canApprovePurchases ? "PENDIENTE" : "abiertas");
+  // Gerencia y directores entran directo a lo que tienen por decidir.
+  const pendingMine = await db.purchaseRequest.count({ where: mine });
+  const estadoRaw = param(sp.estado) || (pendingMine > 0 || !staff ? "por-decidir" : "abiertas");
   const estado = parsePurchaseStatus(estadoRaw);
   const page = Math.max(1, Math.min(1000, Number(param(sp.pagina)) || 1));
 
@@ -36,10 +38,10 @@ export default async function PurchasesPage(props: PageProps<"/compras">) {
     AND: [
       scope,
       empresa ? { companyId: empresa } : {},
-      estado ? { status: estado } : estadoRaw === "abiertas" ? { status: { in: ["PENDIENTE", "APROBADA", "COMPRADA"] } } : {},
+      estado ? { status: estado } : estadoRaw === "abiertas" ? { status: { in: OPEN_PURCHASE_STATUSES } } : estadoRaw === "por-decidir" ? mine : {},
     ],
   };
-  const [total, list, pendingMine] = await Promise.all([
+  const [total, list] = await Promise.all([
     db.purchaseRequest.count({ where }),
     db.purchaseRequest.findMany({
       where,
@@ -54,7 +56,6 @@ export default async function PurchasesPage(props: PageProps<"/compras">) {
         _count: { select: { attachments: true } },
       },
     }),
-    s.user.canApprovePurchases ? db.purchaseRequest.count({ where: { AND: [scope, { status: "PENDIENTE", requesterId: { not: s.user.id } }] } }) : 0,
   ]);
 
   return (
@@ -63,7 +64,7 @@ export default async function PurchasesPage(props: PageProps<"/compras">) {
         <div>
           <h1 className="text-2xl font-bold">Compras y repuestos</h1>
           <p className="text-slate-600">
-            {s.user.canApprovePurchases ? `Usted aprueba como Gerencia. ${pendingMine ? `Tiene ${pendingMine} por decidir.` : "No tiene solicitudes pendientes."}` : "Solicitudes de compra con su cotización y aprobación de Gerencia."}
+            {pendingMine ? `Tiene ${pendingMine} solicitud(es) esperando su decisión.` : s.user.canApprovePurchases ? "Usted aprueba como Gerencia. No tiene solicitudes pendientes." : "Solicitudes de compra con su cotización, aprobación del director de área (si aplica) y de Gerencia."}
           </p>
         </div>
         {staff && <Link href="/compras/nueva" className="rounded-lg bg-blue-700 px-4 py-2 text-sm font-medium text-white hover:bg-blue-800">Nueva solicitud</Link>}
@@ -80,6 +81,7 @@ export default async function PurchasesPage(props: PageProps<"/compras">) {
         )}
         <div className="w-full sm:w-56">
           <Select label="Estado" name="estado" defaultValue={estadoRaw}>
+            <option value="por-decidir">Por decidir (mías)</option>
             <option value="abiertas">En curso</option>
             <option value="todas">Todas</option>
             {PURCHASE_STATUSES.map((st) => <option key={st} value={st}>{PURCHASE_STATUS_LABEL[st]}</option>)}

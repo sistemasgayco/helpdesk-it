@@ -3,19 +3,24 @@ import { requireUser, getCompanyContext, isStaff, ROLE_LABEL } from "@/lib/auth/
 import { logoutAction } from "@/lib/auth/actions";
 import { Button } from "@/components/ui";
 import { MobileMenu } from "@/components/mobile-menu";
+import { canSeePurchases } from "@/lib/purchases/access";
+import { NotificationBell } from "@/components/notification-bell";
+import { db } from "@/lib/db";
 
 export default async function AppLayout({ children }: LayoutProps<"/">) {
   const s = await requireUser();
   const ctx = await getCompanyContext();
   const isAdmin = s.user.role === "ADMINISTRADOR";
   const staff = isStaff(s.user.role);
+  const unread = await db.notification.count({ where: { userId: s.user.id, readAt: null } });
 
   const nav = [
     { href: "/panel", label: "Panel", show: staff || !!ctx },
     { href: "/tickets", label: staff ? "Tickets" : "Mis tickets", show: staff || !!ctx },
     { href: "/inventario", label: "Inventario", show: staff },
     { href: "/mis-elementos", label: "Mis elementos", show: !staff },
-    { href: "/compras", label: "Compras", show: staff || s.user.canApprovePurchases },
+    { href: "/compras", label: "Compras", show: await canSeePurchases(s.user) },
+    { href: "/informes", label: "Informes", show: staff || s.user.canApprovePurchases },
     { href: "/admin", label: "Administración", show: isAdmin },
     { href: "/cuenta", label: "Mi cuenta", show: true },
   ].filter((n) => n.show);
@@ -46,19 +51,22 @@ export default async function AppLayout({ children }: LayoutProps<"/">) {
           {/* Escritorio, portátil y TV */}
           <nav className="hidden gap-1 text-sm lg:flex">
             {nav.map((n) => (
-              <Link key={n.href} href={n.href} className="rounded-md px-3 py-1.5 text-slate-700 hover:bg-slate-100">
+              <Link key={n.href} href={n.href} className="whitespace-nowrap rounded-md px-3 py-1.5 text-slate-700 hover:bg-slate-100">
                 {n.label}
               </Link>
             ))}
           </nav>
-          <div className="ml-auto hidden items-center gap-3 text-sm lg:flex">
-            {scope}
+          <div className="ml-auto">
+            <NotificationBell initial={unread} />
+          </div>
+          <div className="hidden items-center gap-3 text-sm lg:flex">
+            <div className="hidden xl:block">{scope}</div>
             <span className="hidden text-slate-600 xl:inline">{s.user.name}</span>
             {logout}
           </div>
 
           {/* Celular y tablet */}
-          <div className="ml-auto lg:hidden">
+          <div className="lg:hidden">
             <MobileMenu>
               <p className="pb-2 text-sm font-medium text-slate-800">{s.user.name}</p>
               <div className="pb-3 text-sm">{scope}</div>

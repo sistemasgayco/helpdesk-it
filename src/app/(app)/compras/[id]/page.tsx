@@ -2,7 +2,7 @@ import Link from "next/link";
 import { notFound } from "next/navigation";
 import { db } from "@/lib/db";
 import { isStaff, requireUser } from "@/lib/auth/dal";
-import { canDecide, findVisiblePurchase } from "@/lib/purchases/access";
+import { decisionStage, findVisiblePurchase } from "@/lib/purchases/access";
 import { addPurchaseFilesAction, advancePurchaseAction, decidePurchaseAction } from "@/lib/purchases/actions";
 import { createAssetAction } from "@/lib/inventory/actions";
 import { PURCHASE_KIND_LABEL, money } from "@/lib/purchases/labels";
@@ -26,7 +26,9 @@ export default async function PurchasePage(props: PageProps<"/compras/[id]">) {
   const pr = await findVisiblePurchase(s.user, id);
   if (!pr) notFound();
   const staff = isStaff(s.user.role);
-  const decide = canDecide(s.user, pr);
+  const stage = decisionStage(s.user, pr);
+  const decide = stage !== null;
+  const pendingAny = pr.status === "PENDIENTE" || pr.status === "PENDIENTE_DIRECTOR";
   const quotes = pr.attachments.filter((a) => a.kind === "COTIZACION");
   const holders = staff && (pr.status === "COMPRADA" || pr.status === "RECIBIDA")
     ? await db.user.findMany({
@@ -108,8 +110,8 @@ export default async function PurchasePage(props: PageProps<"/compras/[id]">) {
               <input type="file" name="files" multiple required accept={ACCEPT} aria-label="Archivo"
                 className="w-full min-w-0 text-sm sm:w-auto sm:flex-1 file:mr-3 file:rounded-lg file:border-0 file:bg-blue-50 file:px-4 file:py-2 file:text-blue-700" />
               <div className="w-40">
-                <Select name="kind" aria-label="Tipo de archivo" defaultValue={pr.status === "PENDIENTE" ? "COTIZACION" : "FACTURA"}>
-                  {pr.status === "PENDIENTE" && <option value="COTIZACION">Cotización</option>}
+                <Select name="kind" aria-label="Tipo de archivo" defaultValue={pendingAny ? "COTIZACION" : "FACTURA"}>
+                  {pendingAny && <option value="COTIZACION">Cotización</option>}
                   <option value="FACTURA">Factura</option>
                 </Select>
               </div>
@@ -149,12 +151,17 @@ export default async function PurchasePage(props: PageProps<"/compras/[id]">) {
 
       <aside className="space-y-6">
         <Card>
-          <h2 className="font-semibold">Aprobación de Gerencia</h2>
-          {pr.approvals.length === 0 && <p className="mt-2 text-sm text-slate-600">{pr.status === "PENDIENTE" ? "Esperando decisión." : "Sin decisión registrada."}</p>}
+          <h2 className="font-semibold">Aprobaciones</h2>
+          <ol className="mt-2 space-y-1 text-sm text-slate-600">
+            {pr.directorId && (
+              <li>1. Director de área: <strong>{pr.director?.name ?? "(sin director)"}</strong>{pr.status === "PENDIENTE_DIRECTOR" && " · esperando"}</li>
+            )}
+            <li>{pr.directorId ? "2. " : ""}Gerencia{pr.status === "PENDIENTE" && " · esperando"}</li>
+          </ol>
           <ul className="mt-2 space-y-2 text-sm">
             {pr.approvals.map((a) => (
               <li key={a.id} className={`rounded-lg px-3 py-2 ${a.approved ? "bg-green-50 text-green-900" : "bg-red-50 text-red-900"}`}>
-                <strong>{a.approver.name}</strong> {a.approved ? "aprobó" : "rechazó"} · {fmt.format(a.decidedAt)}
+                <strong>{a.approver.name}</strong> {a.approved ? "aprobó" : "rechazó"} {a.stage === "DIRECTOR" ? "como director de área" : "por Gerencia"} · {fmt.format(a.decidedAt)}
                 {a.comment && <span className="mt-1 block whitespace-pre-wrap break-words">“{a.comment}”</span>}
               </li>
             ))}
@@ -163,7 +170,8 @@ export default async function PurchasePage(props: PageProps<"/compras/[id]">) {
           {decide && (
             <ActionForm action={decidePurchaseAction} className="mt-4 space-y-3 border-t pt-4">
               <input type="hidden" name="purchaseId" value={pr.id} />
-              {quotes.length > 1 && (
+              <p className="text-sm font-medium">{stage === "DIRECTOR" ? "Su decisión como director de área (si aprueba, pasa a Gerencia)" : "Decisión de Gerencia"}</p>
+              {stage === "GERENCIA" && quotes.length > 1 && (
                 <Select label="Cotización elegida" name="quoteId" defaultValue="">
                   <option value="">Sin especificar</option>
                   {quotes.map((q) => <option key={q.id} value={q.id}>{q.fileName}</option>)}
@@ -179,12 +187,15 @@ export default async function PurchasePage(props: PageProps<"/compras/[id]">) {
               </div>
             </ActionForm>
           )}
-          {s.user.canApprovePurchases && pr.status === "PENDIENTE" && pr.requesterId === s.user.id && (
-            <p className="mt-3 text-xs text-slate-500">Usted hizo esta solicitud: debe aprobarla otra persona de Gerencia.</p>
+          {pendingAny && !decide && pr.requesterId === s.user.id && (s.user.canApprovePurchases || pr.directorId === s.user.id) && (
+            <p className="mt-3 text-xs text-slate-500">Usted hizo esta solicitud: debe aprobarla otra persona.</p>
+          )}
+          {pr.status === "PENDIENTE" && !decide && s.user.canApprovePurchases && pr.approvals.some((a) => a.approverId === s.user.id) && (
+            <p className="mt-3 text-xs text-slate-500">Usted ya la aprobó como director de área; la decisión de Gerencia la toma otra persona.</p>
           )}
         </Card>
 
-        {staff && ["PENDIENTE", "APROBADA", "COMPRADA"].includes(pr.status) && (
+        {staff && ["PENDIENTE_DIRECTOR", "PENDIENTE", "APROBADA", "COMPRADA"].includes(pr.status) && (
           <Card>
             <h2 className="mb-3 font-semibold">Seguimiento de TI</h2>
             {pr.status === "APROBADA" && (
@@ -204,8 +215,8 @@ export default async function PurchasePage(props: PageProps<"/compras/[id]">) {
                 {pr.ticket && <p className="text-xs text-slate-500">El ticket vuelve a «En progreso» y su ANS se reanuda.</p>}
               </ActionForm>
             )}
-            {pr.status === "PENDIENTE" && <p className="text-sm text-slate-600">Cuando Gerencia la apruebe podrá registrar la compra.</p>}
-            {(pr.status === "PENDIENTE" || pr.status === "APROBADA") && (
+            {pendingAny && <p className="text-sm text-slate-600">Cuando {pr.status === "PENDIENTE_DIRECTOR" ? "el director y Gerencia la aprueben" : "Gerencia la apruebe"} podrá registrar la compra.</p>}
+            {(pendingAny || pr.status === "APROBADA") && (
               <details className="mt-4 border-t pt-3">
                 <summary className="cursor-pointer text-sm text-red-700">Cancelar solicitud</summary>
                 <ActionForm action={advancePurchaseAction} className="mt-2 space-y-2">
