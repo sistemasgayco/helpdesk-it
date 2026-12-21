@@ -289,6 +289,9 @@ model Asset {
   areaId            String? // área de la empresa donde está el elemento
   hostname          String?     @unique // nombre del equipo (único); con él se empareja con OCS
   parentId          String? // equipo al que pertenece (monitor, teclado, mouse… de un PC)
+  invoiceNumber     String? // número de la factura de compra
+  warrantyStart     DateTime? // inicio de la garantía
+  warrantyAlertFor  DateTime? // fecha de fin de garantía de la que ya se avisó (evita avisos repetidos)
   createdAt         DateTime    @default(now())
   updatedAt         DateTime    @updatedAt
 
@@ -302,6 +305,7 @@ model Asset {
   parent          Asset?           @relation("AssetComponents", fields: [parentId], references: [id], onDelete: SetNull)
   components      Asset[]          @relation("AssetComponents")
   documents       AssetDocument[]
+  attachments     Attachment[]
 
   @@unique([companyId, assetTag])
   @@index([parentId])
@@ -430,6 +434,7 @@ enum AttachmentKind {
 model Attachment {
   id                String           @id @default(cuid())
   purchaseRequestId String?
+  assetId           String? // factura u otro soporte de un elemento del inventario
   kind              AttachmentKind   @default(OTRO)
   fileName          String
   mimeType          String
@@ -438,9 +443,11 @@ model Attachment {
   uploadedById      String
   createdAt         DateTime         @default(now())
   purchaseRequest   PurchaseRequest? @relation(fields: [purchaseRequestId], references: [id], onDelete: Cascade)
+  asset             Asset?           @relation(fields: [assetId], references: [id], onDelete: Cascade)
   uploadedBy        User             @relation(fields: [uploadedById], references: [id])
 
   @@index([purchaseRequestId])
+  @@index([assetId])
 }
 
 // ---------------------------------------------------------------------------

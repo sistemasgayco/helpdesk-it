@@ -11,6 +11,9 @@ import { AssetFields, AssetStatusBadge } from "../asset-ui";
 import { STALE_DAYS, daysSince, suggestionsFor } from "@/lib/ocs/sync";
 import { setAssetAreaAction } from "@/lib/ocs/actions";
 import { createDocumentAction } from "@/lib/documents/actions";
+import { attachInvoiceAction } from "@/lib/inventory/actions";
+import { warrantyInfo, warrantyText } from "@/lib/inventory/warranty";
+import { ACCEPT } from "@/lib/files";
 import { DOC_META, DOC_STATUS_LABEL, docNumber } from "@/lib/documents/labels";
 import { lastPreventiveByAsset, nowDate, preventiveState } from "@/lib/documents/access";
 
@@ -44,7 +47,8 @@ export default async function AssetPage(props: PageProps<"/inventario/[id]">) {
     include: {
       company: { select: { id: true, name: true } },
       assignedTo: { select: { id: true, name: true, documentNumber: true, jobTitle: true, email: true } },
-      purchaseRequest: { select: { id: true, number: true, title: true } },
+      purchaseRequest: { select: { id: true, number: true, title: true, attachments: { where: { kind: "FACTURA" }, select: { id: true, fileName: true } } } },
+      attachments: { orderBy: { createdAt: "desc" }, select: { id: true, fileName: true, createdAt: true, uploadedBy: { select: { name: true } } } },
       area: { select: { id: true, name: true } },
       ocs: true,
       parent: { select: { id: true, assetTag: true, type: true, hostname: true } },
@@ -72,6 +76,7 @@ export default async function AssetPage(props: PageProps<"/inventario/[id]">) {
   const suggestAreas = sugg?.areas.filter((a) => a.id !== asset.areaId) ?? [];
   const staleDays = asset.ocs?.lastSeenAt ? daysSince(asset.ocs.lastSeenAt) : null;
   const isComponent = !!asset.parent;
+  const warranty = retired ? null : warrantyInfo(asset.warrantyUntil);
   const prev = isComponent ? null : preventiveState((await lastPreventiveByAsset([asset.id])).get(asset.id) ?? null, nowDate());
   // Elementos sueltos de la misma empresa que se pueden asociar a este equipo.
   const candidates = isComponent || retired ? [] : await db.asset.findMany({
@@ -114,7 +119,8 @@ export default async function AssetPage(props: PageProps<"/inventario/[id]">) {
               ["Ubicación", asset.location ?? "—"],
               ["Proveedor", asset.supplier ?? "—"],
               ["Fecha de compra", asset.purchaseDate ? fday.format(asset.purchaseDate) : "—"],
-              ["Garantía hasta", asset.warrantyUntil ? fday.format(asset.warrantyUntil) : "—"],
+              ["N.º de factura", asset.invoiceNumber ?? "—"],
+              ["Garantía", asset.warrantyStart || asset.warrantyUntil ? `${asset.warrantyStart ? fday.format(asset.warrantyStart) : "…"} – ${asset.warrantyUntil ? fday.format(asset.warrantyUntil) : "…"}` : "—"],
               ["Costo", asset.cost ? money.format(Number(asset.cost)) : "—"],
             ].map(([k, val]) => (
               <div key={k}><dt className="text-xs uppercase text-slate-500">{k}</dt><dd className="break-words">{val}</dd></div>
@@ -123,6 +129,9 @@ export default async function AssetPage(props: PageProps<"/inventario/[id]">) {
               <div><dt className="text-xs uppercase text-slate-500">Compra</dt><dd><Link href={`/compras/${asset.purchaseRequest.id}`} className="text-blue-700 hover:underline">OC-{asset.purchaseRequest.number}</Link></dd></div>
             )}
           </dl>
+          {warranty && warranty.state !== "VIGENTE" && (
+            <p className={`mt-4 rounded-lg px-3 py-2 text-sm font-medium ${warranty.state === "VENCIDA" ? "bg-red-50 text-red-800" : "bg-amber-50 text-amber-900"}`}>{warrantyText(warranty)}</p>
+          )}
           {asset.notes && <p className="mt-4 whitespace-pre-wrap break-words text-sm text-slate-700">{asset.notes}</p>}
           <details className="mt-4">
             <summary className="cursor-pointer text-sm text-blue-700">Editar datos</summary>
@@ -206,6 +215,33 @@ export default async function AssetPage(props: PageProps<"/inventario/[id]">) {
           </Card>
         )}
 
+        <Card>
+          <h2 className="font-semibold">Factura de compra</h2>
+          <p className="text-xs text-slate-500">
+            {[asset.invoiceNumber && `Factura ${asset.invoiceNumber}`, asset.supplier, asset.purchaseDate && fday.format(asset.purchaseDate), asset.cost && money.format(Number(asset.cost))].filter(Boolean).join(" · ") || "Sin datos de factura: complételos en «Editar datos»."}
+          </p>
+          {asset.attachments.length + (asset.purchaseRequest?.attachments.length ?? 0) > 0 ? (
+            <ul className="mt-3 space-y-1 text-sm">
+              {asset.attachments.map((f) => (
+                <li key={f.id}><a href={`/api/archivos/${f.id}`} target="_blank" className="text-blue-700 hover:underline">{f.fileName}</a> <span className="text-xs text-slate-500">· {f.uploadedBy.name}, {fday.format(f.createdAt)}</span></li>
+              ))}
+              {asset.purchaseRequest?.attachments.map((f) => (
+                <li key={f.id}><a href={`/api/archivos/${f.id}`} target="_blank" className="text-blue-700 hover:underline">{f.fileName}</a> <span className="text-xs text-slate-500">· de la compra OC-{asset.purchaseRequest!.number}</span></li>
+              ))}
+            </ul>
+          ) : (
+            <p className="mt-2 text-sm text-slate-500">Sin factura adjunta.</p>
+          )}
+          <ActionForm action={attachInvoiceAction} className="mt-3 flex flex-wrap items-end gap-2 border-t pt-3">
+            <input type="hidden" name="assetId" value={asset.id} />
+            <label className="block text-sm">
+              <span className="text-slate-700">Adjuntar factura (PDF o imagen, máx. 10 MB)</span>
+              <input type="file" name="files" accept={ACCEPT} multiple required className="mt-1 block w-full text-sm" />
+            </label>
+            <SubmitButton variant="secondary">Adjuntar</SubmitButton>
+          </ActionForm>
+        </Card>
+
         {!isComponent && (
           <Card>
             <div className="flex flex-wrap items-baseline justify-between gap-2">
@@ -221,7 +257,7 @@ export default async function AssetPage(props: PageProps<"/inventario/[id]">) {
                 {asset.documents.map((d) => (
                   <li key={d.id} className="flex flex-wrap items-center justify-between gap-2 py-2">
                     <Link href={`/documentos/${d.id}`} className="text-blue-700 hover:underline">
-                      {DOC_META[d.type].short}{d.maintenanceKind ? ` ${d.maintenanceKind === "PREVENTIVO" ? "preventivo" : "correctivo"}` : ""} · {docNumber(d.type, d.number)}
+                      {DOC_META[d.type].short}{d.maintenanceKind === "CORRECTIVO" ? " correctivo" : ""} · {docNumber(d.type, d.number)}
                     </Link>
                     <span className="flex items-center gap-2 text-xs text-slate-500">{d.person?.name} · {fday.format(d.createdAt)} <Badge>{DOC_STATUS_LABEL[d.status]}</Badge></span>
                   </li>
@@ -242,12 +278,6 @@ export default async function AssetPage(props: PageProps<"/inventario/[id]">) {
                   <input type="hidden" name="type" value="MANTENIMIENTO" />
                   <input type="hidden" name="kind" value="PREVENTIVO" />
                   <SubmitButton variant="secondary">Mantenimiento preventivo</SubmitButton>
-                </ActionForm>
-                <ActionForm action={createDocumentAction} className="">
-                  <input type="hidden" name="assetId" value={asset.id} />
-                  <input type="hidden" name="type" value="MANTENIMIENTO" />
-                  <input type="hidden" name="kind" value="CORRECTIVO" />
-                  <SubmitButton variant="secondary">Mantenimiento correctivo</SubmitButton>
                 </ActionForm>
               </div>
             )}

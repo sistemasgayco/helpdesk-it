@@ -9,6 +9,7 @@ import { isStaff, requireUser } from "@/lib/auth/dal";
 import type { FormState } from "@/lib/auth/actions";
 import type { AssetStatus } from "@/generated/prisma/client";
 import { ASSET_STATUS_LABEL, assetLabel, parseAssetStatus } from "./labels";
+import { discardFiles, filesFrom, storeFiles, validateFiles } from "@/lib/files";
 
 function str(fd: FormData, name: string, max = 200): string {
   const v = fd.get(name);
@@ -45,6 +46,7 @@ async function validHolder(userId: string, companyId: string) {
 type AssetFields = {
   assetTag: string; type: string; hostname: string | null; brand: string | null; model: string | null; serialNumber: string | null;
   location: string | null; supplier: string | null; purchaseDate: Date | null; warrantyUntil: Date | null; cost: number | null; notes: string | null;
+  invoiceNumber: string | null; warrantyStart: Date | null;
 };
 
 function readFields(fd: FormData): AssetFields | { error: string } {
@@ -54,10 +56,12 @@ function readFields(fd: FormData): AssetFields | { error: string } {
   if (hostname && !/^[A-Z0-9][A-Z0-9._-]{0,62}$/.test(hostname)) return { error: "Hostname no válido (letras, números, guion y punto)." };
   const purchaseDate = parseDate(str(fd, "purchaseDate", 10));
   const warrantyUntil = parseDate(str(fd, "warrantyUntil", 10));
+  const warrantyStart = parseDate(str(fd, "warrantyStart", 10));
   const cost = parseMoney(str(fd, "cost", 20));
   if (!/^[A-Z0-9][A-Z0-9._/-]{0,39}$/.test(assetTag)) return { error: "Código de inventario no válido (letras, números, - . / _)." };
   if (type.length < 2) return { error: "Indique el tipo de elemento." };
-  if (purchaseDate === "invalid" || warrantyUntil === "invalid") return { error: "Fecha no válida." };
+  if (purchaseDate === "invalid" || warrantyUntil === "invalid" || warrantyStart === "invalid") return { error: "Fecha no válida." };
+  if (warrantyStart && warrantyUntil && warrantyStart > warrantyUntil) return { error: "La garantía no puede terminar antes de empezar." };
   if (cost === "invalid") return { error: "Costo no válido." };
   return {
     assetTag, type, hostname,
@@ -66,7 +70,8 @@ function readFields(fd: FormData): AssetFields | { error: string } {
     serialNumber: str(fd, "serialNumber", 80) || null,
     location: str(fd, "location", 120) || null,
     supplier: str(fd, "supplier", 120) || null,
-    purchaseDate, warrantyUntil, cost,
+    purchaseDate, warrantyUntil, warrantyStart, cost,
+    invoiceNumber: str(fd, "invoiceNumber", 60) || null,
     notes: str(fd, "notes", 2000) || null,
   };
 }
@@ -312,4 +317,30 @@ export async function removeComponentAction(_prev: FormState, fd: FormData): Pro
   await audit({ action: "asset.updated", actorId: user.id, companyId: c.companyId, targetId: c.id, detail: { removedFrom: c.parent.id, status: to ?? "CONSERVAR" } });
   revalidatePath(`/inventario/${c.parent.id}`);
   return { ok: `${assetLabel(c)} quitado del equipo.` };
+}
+
+// --- Factura de compra ------------------------------------------------------------------
+
+/** Adjunta la factura (PDF o imagen) a un elemento del inventario. */
+export async function attachInvoiceAction(_prev: FormState, fd: FormData): Promise<FormState> {
+  const user = await requireStaff();
+  const asset = await db.asset.findUnique({ where: { id: str(fd, "assetId", 40) }, select: { id: true, companyId: true } });
+  if (!asset) return { error: "Elemento no encontrado." };
+  const files = filesFrom(fd, "files");
+  if (files.length === 0) return { error: "Elija el archivo de la factura." };
+  const v = await validateFiles(files);
+  if ("error" in v) return v;
+  const stored = await storeFiles(v.ok);
+  try {
+    await db.$transaction([
+      db.attachment.createMany({ data: stored.map((f) => ({ ...f, assetId: asset.id, kind: "FACTURA" as const, uploadedById: user.id })) }),
+      db.assetEvent.create({ data: { assetId: asset.id, actorId: user.id, type: "EDITADO", note: `Factura adjunta: ${stored.map((f) => f.fileName).join(", ")}` } }),
+    ]);
+  } catch (e) {
+    await discardFiles(stored);
+    throw e;
+  }
+  await audit({ action: "asset.updated", actorId: user.id, companyId: asset.companyId, targetId: asset.id, detail: { invoiceFiles: stored.length } });
+  revalidatePath(`/inventario/${asset.id}`);
+  return { ok: stored.length > 1 ? `${stored.length} archivos adjuntos.` : "Factura adjunta." };
 }

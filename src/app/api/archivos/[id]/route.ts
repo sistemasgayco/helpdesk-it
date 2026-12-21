@@ -1,6 +1,6 @@
 import type { NextRequest } from "next/server";
 import { db } from "@/lib/db";
-import { getActiveSession } from "@/lib/auth/dal";
+import { getActiveSession, isStaff } from "@/lib/auth/dal";
 import { findVisiblePurchase } from "@/lib/purchases/access";
 import { readStoredFile } from "@/lib/files";
 
@@ -15,7 +15,11 @@ export async function GET(_req: NextRequest, ctx: RouteContext<"/api/archivos/[i
   if (!/^[a-z0-9]{20,40}$/.test(id)) return new Response("No encontrado", { status: 404 });
 
   const file = await db.attachment.findUnique({ where: { id } });
-  if (!file?.purchaseRequestId || !(await findVisiblePurchase(s.user, file.purchaseRequestId))) {
+  // Facturas de elementos del inventario: solo TI. Soportes de compras: quien pueda ver la compra.
+  const allowed = file?.assetId
+    ? isStaff(s.user.role)
+    : !!file?.purchaseRequestId && !!(await findVisiblePurchase(s.user, file.purchaseRequestId));
+  if (!file || !allowed) {
     return new Response("No encontrado", { status: 404 });
   }
   let data: Buffer;

@@ -97,10 +97,7 @@ export default async function DocumentPage(props: PageProps<"/documentos/[id]">)
                 <>
                   <Field label="Fecha de solicitud" name="fechaSolicitud" type="date" defaultValue={mant.fechaSolicitud} required />
                   <Field label="Fecha de realización" name="fechaRealizacion" type="date" defaultValue={mant.fechaRealizacion} required />
-                  <Select label="Tipo de mantenimiento" name="tipo" defaultValue={mant.tipo}>
-                    <option value="PREVENTIVO">Preventivo</option>
-                    <option value="CORRECTIVO">Correctivo</option>
-                  </Select>
+                  <input type="hidden" name="tipo" value={mant.tipo} />
                   <Field label="Modelo" name="modelo" defaultValue={mant.modelo} maxLength={120} />
                   <Field label="Número de serie" name="serie" defaultValue={mant.serie} maxLength={80} />
                 </>

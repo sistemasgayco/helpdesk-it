@@ -10,7 +10,7 @@ const day = (d: Date | null | undefined) => (d ? d.toISOString().slice(0, 10) : 
 
 type Values = {
   assetTag?: string; type?: string; hostname?: string | null; brand?: string | null; model?: string | null; serialNumber?: string | null; location?: string | null;
-  supplier?: string | null; purchaseDate?: Date | null; warrantyUntil?: Date | null; cost?: { toString(): string } | number | null; notes?: string | null;
+  supplier?: string | null; purchaseDate?: Date | null; warrantyUntil?: Date | null; warrantyStart?: Date | null; invoiceNumber?: string | null; cost?: { toString(): string } | number | null; notes?: string | null;
 };
 
 /** Campos del elemento, compartidos por "registrar" y "editar". */
@@ -26,8 +26,10 @@ export function AssetFields({ v = {} }: { v?: Values }) {
         <Field label="Serial" name="serialNumber" maxLength={80} defaultValue={v.serialNumber ?? ""} />
         <Field label="Ubicación / sede" name="location" maxLength={120} defaultValue={v.location ?? ""} />
         <Field label="Proveedor" name="supplier" maxLength={120} defaultValue={v.supplier ?? ""} />
+        <Field label="N.º de factura" name="invoiceNumber" maxLength={60} defaultValue={v.invoiceNumber ?? ""} />
         <Field label="Fecha de compra" name="purchaseDate" type="date" defaultValue={day(v.purchaseDate)} />
-        <Field label="Garantía hasta" name="warrantyUntil" type="date" defaultValue={day(v.warrantyUntil)} />
+        <Field label="Inicio de garantía" name="warrantyStart" type="date" defaultValue={day(v.warrantyStart)} />
+        <Field label="Fin de garantía" name="warrantyUntil" type="date" defaultValue={day(v.warrantyUntil)} hint="Se avisa a TI 30 días antes de que venza." />
         <Field label="Costo (COP)" name="cost" type="number" min={0} step="0.01" defaultValue={v.cost?.toString() ?? ""} />
       </div>
       <label className="block">

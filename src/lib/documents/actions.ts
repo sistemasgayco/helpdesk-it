@@ -101,7 +101,7 @@ export async function createDocumentAction(_prev: FormState, fd: FormData): Prom
   });
   if (!asset) return { error: "Elemento no encontrado." };
   if (asset.parentId) return { error: "Los documentos se hacen sobre el equipo principal, no sobre sus elementos." };
-  const kind = str(fd, "kind", 20) === "CORRECTIVO" ? "CORRECTIVO" : "PREVENTIVO";
+  const kind = "PREVENTIVO"; // el informe IT-F-04 se usa para el mantenimiento preventivo semestral
   const p = asset.assignedTo;
   const area = asset.area?.name ?? p?.area?.name ?? "";
   const data: ActaData | MantData =

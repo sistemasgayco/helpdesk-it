@@ -9,6 +9,7 @@ import { Button, Card, Field, Select } from "@/components/ui";
 import type { Prisma } from "@/generated/prisma/client";
 import { AssetFields, AssetStatusBadge } from "./asset-ui";
 import { STALE_DAYS, daysSince, staleCutoff } from "@/lib/ocs/sync";
+import { WARRANTY_ALERT_DAYS, warrantyInfo, warrantyRange, warrantyText } from "@/lib/inventory/warranty";
 
 export const metadata = { title: "Inventario · Helpdesk IT" };
 
@@ -27,6 +28,7 @@ export default async function InventoryPage(props: PageProps<"/inventario">) {
   const tipo = param(sp.tipo, 60);
   const q = param(sp.q, 100);
   const sinReporte = param(sp.ocs) === "sin-reporte";
+  const garantia = param(sp.garantia) === "por-vencer" ? "por-vencer" : param(sp.garantia) === "vencida" ? "vencida" : null;
   const page = Math.max(1, Math.min(1000, Number(param(sp.pagina)) || 1));
 
   const where: Prisma.AssetWhereInput = {
@@ -36,6 +38,7 @@ export default async function InventoryPage(props: PageProps<"/inventario">) {
     ...(persona === "sin" ? { assignedToId: null } : persona ? { assignedToId: persona } : {}),
     ...(tipo ? { type: { equals: tipo, mode: "insensitive" } } : {}),
     ...(sinReporte ? { ocs: { lastSeenAt: { lt: staleCutoff() } } } : {}),
+    ...(garantia ? { warrantyUntil: warrantyRange(garantia) } : {}),
     ...(q
       ? {
           OR: [
@@ -53,6 +56,7 @@ export default async function InventoryPage(props: PageProps<"/inventario">) {
   };
 
   const ocsPending = await db.ocsComputer.count({ where: { assetId: null, ignored: false } });
+  const warrantySoon = await db.asset.count({ where: { status: { not: "DADO_DE_BAJA" }, company: { active: true }, warrantyUntil: warrantyRange("por-vencer") } });
   const staleBefore = staleCutoff().getTime();
   const [total, assets, types, personName, formCompany] = await Promise.all([
     db.asset.count({ where }),
@@ -62,7 +66,7 @@ export default async function InventoryPage(props: PageProps<"/inventario">) {
       skip: (page - 1) * PAGE_SIZE,
       take: PAGE_SIZE,
       select: {
-        id: true, assetTag: true, type: true, brand: true, model: true, serialNumber: true, status: true, location: true, hostname: true,
+        id: true, assetTag: true, type: true, brand: true, model: true, serialNumber: true, status: true, location: true, hostname: true, warrantyUntil: true,
         area: { select: { name: true } },
         parent: { select: { id: true, assetTag: true } },
         ocs: { select: { lastSeenAt: true } },
@@ -87,7 +91,7 @@ export default async function InventoryPage(props: PageProps<"/inventario">) {
 
   const qs = (p: number) => {
     const u = new URLSearchParams();
-    for (const [k, val] of Object.entries({ empresa, estado: param(sp.estado), persona, tipo, q, ocs: sinReporte ? "sin-reporte" : "" })) if (val) u.set(k, val);
+    for (const [k, val] of Object.entries({ empresa, estado: param(sp.estado), persona, tipo, q, ocs: sinReporte ? "sin-reporte" : "", garantia: garantia ?? "" })) if (val) u.set(k, val);
     u.set("pagina", String(p));
     return `/inventario?${u}`;
   };
@@ -98,7 +102,7 @@ export default async function InventoryPage(props: PageProps<"/inventario">) {
         <div>
           <h1 className="text-2xl font-bold">Inventario tecnológico</h1>
           <p className="text-slate-600">
-            {sinReporte ? `Equipos que no reportan a OCS hace más de ${STALE_DAYS} días.` : personName ? `Elementos de ${personName.name}.` : "Quién tiene cada elemento, en todas las empresas."}
+            {garantia === "por-vencer" ? `Garantías que vencen en los próximos ${WARRANTY_ALERT_DAYS} días.` : garantia === "vencida" ? "Elementos con la garantía vencida." : sinReporte ? `Equipos que no reportan a OCS hace más de ${STALE_DAYS} días.` : personName ? `Elementos de ${personName.name}.` : "Quién tiene cada elemento, en todas las empresas."}
           </p>
         </div>
         <div className="flex flex-wrap gap-2 text-sm">
@@ -108,6 +112,9 @@ export default async function InventoryPage(props: PageProps<"/inventario">) {
           <Link href="/inventario/areas" className="rounded-lg border border-slate-300 px-3 py-2 font-medium hover:bg-slate-50">Áreas</Link>
           <Link href="/inventario/mantenimientos" className="rounded-lg border border-slate-300 px-3 py-2 font-medium hover:bg-slate-50">Mantenimientos</Link>
           <Link href="/documentos" className="rounded-lg border border-slate-300 px-3 py-2 font-medium hover:bg-slate-50">Actas e informes</Link>
+          <Link href="/inventario?garantia=por-vencer" className="rounded-lg border border-slate-300 px-3 py-2 font-medium hover:bg-slate-50">
+            Garantías por vencer{warrantySoon > 0 && <span className="ml-1.5 rounded-full bg-amber-500 px-1.5 text-xs text-white">{warrantySoon}</span>}
+          </Link>
         </div>
       </div>
 
@@ -165,6 +172,10 @@ export default async function InventoryPage(props: PageProps<"/inventario">) {
                     {a.type}
                     <span className="block text-xs text-slate-500">{[a.hostname, a.brand, a.model].filter(Boolean).join(" · ")}</span>
                     {a.area && <span className="block text-xs text-slate-500">Área: {a.area.name}</span>}
+                    {(() => {
+                      const w = a.status === "DADO_DE_BAJA" ? null : warrantyInfo(a.warrantyUntil);
+                      return w && w.state !== "VIGENTE" ? <span className={`block text-xs font-medium ${w.state === "VENCIDA" ? "text-red-700" : "text-amber-700"}`}>{warrantyText(w)}</span> : null;
+                    })()}
                     {a.parent && <Link href={`/inventario/${a.parent.id}`} className="block text-xs text-blue-700 hover:underline">↳ parte de {a.parent.assetTag}</Link>}
                     {a._count.components > 0 && <span className="block text-xs text-slate-500">{a._count.components} elemento(s) asociado(s)</span>}
                     {a.ocs?.lastSeenAt && a.ocs.lastSeenAt.getTime() < staleBefore && <span className="block text-xs font-medium text-red-700">Sin reporte de OCS hace {daysSince(a.ocs.lastSeenAt)} días</span>}
