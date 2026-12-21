@@ -113,6 +113,12 @@ export async function applyRulesAction(): Promise<FormState> {
 
 // --- Áreas ------------------------------------------------------------------------------
 
+/** Palabras clave del área: separadas por comas, sin repetir. */
+function keywordsOf(fd: FormData) {
+  const list = [...new Set(str(fd, "keywords", 500).split(",").map((k) => k.trim().replace(/\s+/g, " ")).filter((k) => k.length >= 2))];
+  return list.length ? list.join(", ") : null;
+}
+
 export async function createAreaAction(_prev: FormState, fd: FormData): Promise<FormState> {
   const user = await requireStaff();
   const companyId = str(fd, "companyId", 40);
@@ -120,7 +126,7 @@ export async function createAreaAction(_prev: FormState, fd: FormData): Promise<
   if (name.length < 2) return { error: "Escriba el nombre del área." };
   if (!(await db.company.findFirst({ where: { id: companyId, active: true }, select: { id: true } }))) return { error: "Elija la empresa." };
   if (await db.area.findFirst({ where: { companyId, name: { equals: name, mode: "insensitive" } } })) return { error: "Esa empresa ya tiene un área con ese nombre." };
-  await db.area.create({ data: { companyId, name } });
+  await db.area.create({ data: { companyId, name, keywords: keywordsOf(fd) } });
   await audit({ action: "area.changed", actorId: user.id, companyId, detail: { created: name } });
   revalidatePath("/inventario/areas");
   return { ok: `Área «${name}» creada.` };
@@ -134,7 +140,7 @@ export async function updateAreaAction(_prev: FormState, fd: FormData): Promise<
   const active = fd.get("active") === "on";
   if (name.length < 2) return { error: "Escriba el nombre del área." };
   if (await db.area.findFirst({ where: { companyId: area.companyId, id: { not: area.id }, name: { equals: name, mode: "insensitive" } } })) return { error: "Ya existe otra área con ese nombre." };
-  await db.area.update({ where: { id: area.id }, data: { name, active } });
+  await db.area.update({ where: { id: area.id }, data: { name, active, keywords: keywordsOf(fd) } });
   await audit({ action: "area.changed", actorId: user.id, companyId: area.companyId, targetId: area.id, detail: { name, active } });
   revalidatePath("/inventario/areas");
   return { ok: "Área guardada." };

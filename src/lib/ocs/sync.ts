@@ -35,6 +35,39 @@ export function assetTypeFor(chassis: string | null) {
   return "Computador";
 }
 
+/** Texto en palabras sueltas, con espacios a los lados, para buscar frases completas. */
+const asWords = (s: string | null | undefined) => ` ${norm(s).replace(/[^a-z0-9]+/g, " ").trim()} `;
+
+type AreaLite = { id: string; name: string; keywords?: string | null };
+
+/** Nombre y palabras clave del área, en el formato de asWords. */
+function areaTerms(a: AreaLite) {
+  return [a.name, ...(a.keywords ?? "").split(",")].map((k) => asWords(k)).filter((k) => k.trim().length >= 2);
+}
+
+const areaIn = (text: string, a: AreaLite) => areaTerms(a).some((k) => text.includes(k));
+
+/**
+ * Área de un equipo según su TAG y descripción. Primero busca un tramo del TAG
+ * (separado por guiones) que sea exactamente un área; si no, un área que aparezca
+ * en el texto. Solo responde si hay una única coincidencia.
+ */
+export function detectArea<T extends AreaLite>(areas: T[], comp: { tag: string | null; description: string | null }): T | null {
+  const segments = [comp.tag, comp.description].flatMap((s) => (s ?? "").split(/[-|]/)).map(asWords).filter((s) => s.trim());
+  const exact = areas.filter((a) => segments.some((s) => areaTerms(a).includes(s)));
+  if (exact.length === 1) return exact[0];
+  if (exact.length > 1) return null;
+  const all = asWords([comp.tag, comp.description].filter(Boolean).join(" "));
+  const loose = areas.filter((a) => areaIn(all, a));
+  return loose.length === 1 ? loose[0] : null;
+}
+
+/** El TAG o la descripción dicen que el equipo está de baja o al final de su vida útil. */
+export function retiredByOcs(comp: { tag: string | null; description: string | null }) {
+  const t = asWords([comp.tag, comp.description].filter(Boolean).join(" "));
+  return t.includes(" baja ") || t.includes(" fin de vida ");
+}
+
 /** Código de inventario a partir del hostname (solo caracteres permitidos). */
 function tagFrom(hostname: string) {
   const t = hostname.toUpperCase().replace(/[^A-Z0-9._/-]/g, "-").replace(/^[^A-Z0-9]+/, "").slice(0, 36);
@@ -50,6 +83,11 @@ export async function createAssetFromOcs(comp: Comp, companyId: string, areaId: 
     assetTag = `${tagFrom(comp.hostname).slice(0, 33)}-${i}`;
   }
   const hostTaken = await db.asset.findUnique({ where: { hostname: comp.hostname }, select: { id: true } });
+  if (!areaId) {
+    const areas = await db.area.findMany({ where: { companyId, active: true }, select: { id: true, name: true, keywords: true } });
+    areaId = detectArea(areas, comp)?.id ?? null;
+  }
+  const retired = retiredByOcs(comp);
   return db.$transaction(async (tx) => {
     const a = await tx.asset.create({
       data: {
@@ -61,10 +99,12 @@ export async function createAssetFromOcs(comp: Comp, companyId: string, areaId: 
         brand: comp.manufacturer,
         model: comp.model,
         serialNumber: usableSerial(comp.serialNumber),
-        status: "EN_BODEGA",
+        status: retired ? "DADO_DE_BAJA" : "EN_BODEGA",
       },
     });
-    await tx.assetEvent.create({ data: { assetId: a.id, actorId, type: "CREADO", toValue: assetTag, note: "Desde OCS Inventory" } });
+    await tx.assetEvent.create({
+      data: { assetId: a.id, actorId, type: "CREADO", toValue: assetTag, note: retired ? "Desde OCS Inventory (dado de baja según el TAG)" : "Desde OCS Inventory" },
+    });
     await tx.ocsComputer.update({ where: { id: comp.id }, data: { assetId: a.id, ignored: false } });
     return a;
   });
@@ -205,7 +245,7 @@ export async function suggestionsFor(companyId: string, comp: { description: str
       where: { active: true, memberships: { some: { companyId } } },
       select: { id: true, name: true, windowsUser: true, areaId: true },
     }),
-    db.area.findMany({ where: { companyId, active: true }, select: { id: true, name: true } }),
+    db.area.findMany({ where: { companyId, active: true }, select: { id: true, name: true, keywords: true } }),
   ]);
   const people = users
     .map((u) => {
@@ -217,7 +257,9 @@ export async function suggestionsFor(companyId: string, comp: { description: str
     .filter((x): x is NonNullable<typeof x> => !!x)
     .sort((a, b) => b.score - a.score)
     .slice(0, 3);
-  const areaHits = desc ? areas.filter((a) => desc.includes(norm(a.name))) : [];
+  const found = detectArea(areas, comp);
+  const text = asWords(desc);
+  const areaHits = found ? [found] : areas.filter((a) => areaIn(text, a));
   // Si la persona sugerida tiene área, también se sugiere.
   for (const p of people) {
     const a = areas.find((x) => x.id === p.areaId);

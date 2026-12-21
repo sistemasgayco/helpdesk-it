@@ -538,6 +538,8 @@ model Area {
   id        String    @id @default(cuid())
   companyId String
   name      String
+  // Otras palabras con que aparece el área en el TAG/descripción de OCS, separadas por comas.
+  keywords  String?
   active    Boolean   @default(true)
   company   Company   @relation(fields: [companyId], references: [id], onDelete: Cascade)
   assets    Asset[]
