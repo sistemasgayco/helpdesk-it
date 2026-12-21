@@ -195,8 +195,9 @@ export async function syncOcs(trigger: string): Promise<SyncResult> {
 // --- Sugerencias de persona y área a partir de la descripción ----------------------
 
 /** Personas y áreas de la empresa que coinciden con la descripción o el usuario de Windows del equipo. */
-export async function suggestionsFor(companyId: string, comp: { description: string | null; lastUser: string | null }) {
-  const desc = norm(comp.description);
+export async function suggestionsFor(companyId: string, comp: { description: string | null; tag: string | null; lastUser: string | null }) {
+  // En OCS de la organización el TAG lleva "PERSONA-CARGO-ÁREA-EMPRESA-SEDE-ESTADO"; se usa junto con la descripción.
+  const desc = norm([comp.tag, comp.description].filter(Boolean).join(" ").replace(/[-_/()]+/g, " "));
   const words = new Set(desc.split(/[^a-z0-9]+/).filter(Boolean));
   const winUser = norm(comp.lastUser?.split(/[\\/@]/).filter(Boolean).at(comp.lastUser?.includes("@") ? 0 : -1));
   const [users, areas] = await Promise.all([
@@ -211,7 +212,7 @@ export async function suggestionsFor(companyId: string, comp: { description: str
       if (winUser && u.windowsUser && norm(u.windowsUser.split(/[\\/@]/).filter(Boolean).at(u.windowsUser.includes("@") ? 0 : -1)) === winUser) return { ...u, score: 3, why: `usuario de Windows «${comp.lastUser}»` };
       const parts = norm(u.name).split(" ").filter((p) => p.length >= 3);
       const hits = parts.filter((p) => words.has(p)).length;
-      return hits >= 2 || (hits === 1 && parts.length === 1) ? { ...u, score: hits >= 2 ? 2 : 1, why: "nombre en la descripción" } : null;
+      return hits >= 2 || (hits === 1 && parts.length === 1) ? { ...u, score: hits >= 2 ? 2 : 1, why: "nombre en el TAG o la descripción" } : null;
     })
     .filter((x): x is NonNullable<typeof x> => !!x)
     .sort((a, b) => b.score - a.score)

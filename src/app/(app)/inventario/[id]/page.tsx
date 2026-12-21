@@ -207,7 +207,7 @@ export default async function AssetPage(props: PageProps<"/inventario/[id]">) {
         {(suggestPeople.length > 0 || suggestAreas.length > 0) && (
           <Card className="border-amber-300 bg-amber-50">
             <h2 className="font-semibold">Sugerencia según OCS</h2>
-            <p className="mt-1 text-xs text-slate-600">Por la descripción o el usuario de Windows del equipo. Confirme antes de aplicar.</p>
+            <p className="mt-1 text-xs text-slate-600">Por el TAG, la descripción o el usuario de Windows del equipo. Confirme antes de aplicar.</p>
             {suggestPeople.map((p) => (
               <ActionForm key={p.id} action={assignAssetAction} className="mt-3 space-y-1">
                 <input type="hidden" name="assetId" value={asset.id} />
