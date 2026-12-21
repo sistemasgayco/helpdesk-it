@@ -8,7 +8,7 @@ import { db } from "@/lib/db";
 import { audit } from "@/lib/audit";
 import { isStaff, requireUser } from "@/lib/auth/dal";
 import type { FormState } from "@/lib/auth/actions";
-import type { AttachmentKind, Prisma, TicketStatus } from "@/generated/prisma/client";
+import type { AttachmentKind, Prisma } from "@/generated/prisma/client";
 import { discardFiles, filesFrom, storeFiles, validateFiles } from "@/lib/files";
 import { findVisibleTicket } from "@/lib/tickets/access";
 import { recomputeTicketSla } from "@/lib/sla/sla";
@@ -46,13 +46,18 @@ function readItems(fd: FormData) {
   return { items, total: Math.round(items.reduce((s, it) => s + it.quantity * it.unitPrice, 0) * 100) / 100 };
 }
 
-/** Devuelve el ticket a "En progreso" si estaba esperando el repuesto. */
-function ticketBackToProgress(tx: Prisma.TransactionClient, ticket: { id: string; status: TicketStatus } | null, actorId: string) {
-  if (!ticket || ticket.status !== "EN_ESPERA_REPUESTO") return [];
-  return [
-    tx.ticket.update({ where: { id: ticket.id }, data: { status: "EN_PROGRESO" } }),
-    tx.ticketEvent.create({ data: { ticketId: ticket.id, actorId, type: "ESTADO", fromValue: "EN_ESPERA_REPUESTO", toValue: "EN_PROGRESO" } }),
-  ];
+/**
+ * Devuelve el ticket a "En progreso" si estaba esperando repuesto y ya no queda
+ * ninguna otra solicitud abierta (pendiente, aprobada o comprada) para ese ticket.
+ * Se llama dentro de la transacción, después de cambiar el estado de la solicitud.
+ */
+async function ticketBackToProgress(tx: Prisma.TransactionClient, ticketId: string, actorId: string) {
+  const ticket = await tx.ticket.findUnique({ where: { id: ticketId }, select: { status: true } });
+  if (ticket?.status !== "EN_ESPERA_REPUESTO") return;
+  const stillOpen = await tx.purchaseRequest.count({ where: { ticketId, status: { in: ["PENDIENTE", "APROBADA", "COMPRADA"] } } });
+  if (stillOpen > 0) return;
+  await tx.ticket.update({ where: { id: ticketId }, data: { status: "EN_PROGRESO" } });
+  await tx.ticketEvent.create({ data: { ticketId, actorId, type: "ESTADO", fromValue: "EN_ESPERA_REPUESTO", toValue: "EN_PROGRESO" } });
 }
 
 function revalidate(prId: string, ticketId?: string | null) {
@@ -191,7 +196,7 @@ export async function decidePurchaseAction(_prev: FormState, fd: FormData): Prom
             : `rechazó la compra OC-${pr.number}: ${comment}`,
         },
       });
-      if (!approved) await Promise.all(ticketBackToProgress(tx, pr.ticket, s.user.id));
+      if (!approved) await ticketBackToProgress(tx, pr.ticket.id, s.user.id);
     }
     return true;
   });
@@ -230,7 +235,7 @@ export async function advancePurchaseAction(_prev: FormState, fd: FormData): Pro
     if (pr.ticket) {
       await tx.ticketEvent.create({ data: { ticketId: pr.ticket.id, actorId: user.id, type: "COMPRA", toValue: note ? `${t.text}: ${note}` : t.text } });
       // Al recibir el repuesto o cancelar la compra, el técnico retoma el ticket.
-      if (t.to === "RECIBIDA" || t.to === "CANCELADA") await Promise.all(ticketBackToProgress(tx, pr.ticket, user.id));
+      if (t.to === "RECIBIDA" || t.to === "CANCELADA") await ticketBackToProgress(tx, pr.ticket.id, user.id);
     }
     return true;
   });
