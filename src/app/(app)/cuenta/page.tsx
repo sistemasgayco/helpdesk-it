@@ -1,3 +1,4 @@
+/* eslint-disable @next/next/no-img-element -- imágenes en data: URL (firmas y logos), no necesitan optimización */
 import { db } from "@/lib/db";
 import { requireUser } from "@/lib/auth/dal";
 import { changePasswordAction, regenerateRecoveryCodesAction, revokeOtherSessionsAction } from "@/lib/auth/actions";
@@ -6,6 +7,8 @@ import { setEmailPreferenceAction } from "@/lib/notify/actions";
 import { mailConfigured } from "@/lib/notify/mail";
 import { PasswordFields } from "@/components/password-fields";
 import { Alert, Button, Card, Field } from "@/components/ui";
+import { SignatureForm } from "../documentos/signature-form";
+import { pngDataUrl } from "@/lib/documents/signature";
 
 export const metadata = { title: "Mi cuenta · Helpdesk IT" };
 
@@ -23,13 +26,28 @@ export default async function AccountPage(props: PageProps<"/cuenta">) {
     db.mfaRecoveryCode.count({ where: { userId: s.userId, usedAt: null } }),
   ]);
 
-  const emailOn = (await db.user.findUnique({ where: { id: s.user.id }, select: { emailNotifications: true } }))?.emailNotifications ?? true;
+  const extra = await db.user.findUnique({ where: { id: s.user.id }, select: { emailNotifications: true, signaturePng: true, signatureAt: true } });
+  const emailOn = extra?.emailNotifications ?? true;
+  const signature = pngDataUrl(extra?.signaturePng);
   return (
     <div className="grid gap-6 lg:grid-cols-2 [&>*]:min-w-0">
       <div className="lg:col-span-2">
         <h1 className="text-2xl font-bold">Mi cuenta</h1>
         <p className="text-slate-600">{s.user.name} · Doc. {s.user.documentNumber} · {s.user.email}</p>
       </div>
+
+      <div id="firma" className="scroll-mt-20 lg:col-span-2"><Card>
+        <h2 className="font-semibold">Mi firma digital</h2>
+        <p className="mb-4 text-sm text-slate-600">Con ella firma las actas de entrega e informes de mantenimiento de sus equipos.</p>
+        {signature ? (
+          <div className="space-y-2">
+            <img src={signature} alt="Su firma" className="max-h-24 rounded border bg-white p-2" />
+            <p className="text-xs text-slate-500">Registrada el {fmt.format(extra!.signatureAt!)}. Para cambiarla, pídalo al área de Sistemas.</p>
+          </div>
+        ) : (
+          <div className="max-w-xl"><SignatureForm /></div>
+        )}
+      </Card></div>
 
       <Card>
         <h2 className="mb-4 font-semibold">Cambiar contraseña</h2>

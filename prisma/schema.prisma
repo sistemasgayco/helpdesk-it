@@ -57,6 +57,7 @@ model Company {
   taxId     String?  @unique // NIT
   active    Boolean  @default(true)
   ticketSeq Int      @default(0) // último consecutivo de ticket usado
+  logoPng   Bytes? // logo para el encabezado de actas e informes (PNG normalizado)
   createdAt DateTime @default(now())
 
   memberships      Membership[]
@@ -65,6 +66,7 @@ model Company {
   purchaseRequests PurchaseRequest[]
   areas            Area[]
   ocsRules         OcsRule[]
+  documents        AssetDocument[]
 }
 
 model User {
@@ -89,11 +91,16 @@ model User {
   passwordChangedAt  DateTime?
   lastLoginAt        DateTime?
   welcomeSentAt      DateTime? // cuándo se le envió el correo de bienvenida con su contraseña temporal
+  signaturePng       Bytes? // firma digital (PNG normalizado); solo TI puede borrarla para que la cambie
+  signatureAt        DateTime?
   mfaEnabled         Boolean   @default(false)
   mfaSecretEnc       String? // secreto TOTP cifrado con AES-256-GCM
   mfaLastUsedStep    Int? // evita reutilizar el mismo código TOTP
 
   sessions      Session[]
+  documentsReceived AssetDocument[] @relation("DocPerson")
+  documentsCreated  AssetDocument[] @relation("DocCreator")
+  documentsSignedTi AssetDocument[] @relation("DocTiSigner")
   recoveryCodes MfaRecoveryCode[]
   ticketEvents  TicketEvent[]
   watching      TicketWatcher[]   @relation("TicketWatcher")
@@ -294,6 +301,7 @@ model Asset {
   ocs             OcsComputer?
   parent          Asset?           @relation("AssetComponents", fields: [parentId], references: [id], onDelete: SetNull)
   components      Asset[]          @relation("AssetComponents")
+  documents       AssetDocument[]
 
   @@unique([companyId, assetTag])
   @@index([parentId])
@@ -623,4 +631,54 @@ model OcsSyncRun {
   updated    Int       @default(0) // elementos con datos técnicos actualizados
   pending    Int       @default(0) // equipos por clasificar
   error      String?
+}
+
+// Actas de entrega (IT-F-05) e informes de mantenimiento (IT-F-04) de un equipo.
+// Borrador → TI firma (el contenido queda congelado y se guarda su huella) → la
+// persona firma. Un documento firmado no se edita ni se borra: solo se anula.
+enum DocType {
+  ACTA_ENTREGA
+  MANTENIMIENTO
+}
+
+enum DocStatus {
+  BORRADOR
+  PENDIENTE_FIRMA // TI ya firmó; falta la persona
+  FIRMADO
+  ANULADO
+}
+
+model AssetDocument {
+  id              String    @id @default(cuid())
+  type            DocType
+  number          Int // consecutivo por tipo
+  status          DocStatus @default(BORRADOR)
+  companyId       String
+  assetId         String
+  personId        String? // quien recibe / solicitante
+  createdById     String
+  data            Json // contenido del formato
+  maintenanceKind String? // PREVENTIVO | CORRECTIVO (para el control semestral)
+  performedAt     DateTime? // fecha del mantenimiento
+  contentHash     String? // SHA-256 del contenido al firmar TI
+  tiSignerId      String?
+  tiSignedAt      DateTime?
+  tiSignature     Bytes?
+  personSignedAt  DateTime?
+  personSignature Bytes?
+  voidedAt        DateTime?
+  voidReason      String?
+  createdAt       DateTime  @default(now())
+  updatedAt       DateTime  @updatedAt
+
+  company   Company @relation(fields: [companyId], references: [id], onDelete: Cascade)
+  asset     Asset   @relation(fields: [assetId], references: [id])
+  person    User?   @relation("DocPerson", fields: [personId], references: [id])
+  createdBy User    @relation("DocCreator", fields: [createdById], references: [id])
+  tiSigner  User?   @relation("DocTiSigner", fields: [tiSignerId], references: [id])
+
+  @@unique([type, number])
+  @@index([assetId, type])
+  @@index([personId, status])
+  @@index([type, maintenanceKind, performedAt])
 }

@@ -3,6 +3,7 @@ import { db } from "@/lib/db";
 import { requireUser } from "@/lib/auth/dal";
 import { Card } from "@/components/ui";
 import { AssetStatusBadge } from "../inventario/asset-ui";
+import { DOC_META, docNumber } from "@/lib/documents/labels";
 
 export const metadata = { title: "Mis elementos · Helpdesk IT" };
 
@@ -12,6 +13,11 @@ export default async function MyAssetsPage() {
     where: { assignedToId: s.user.id, company: { active: true } },
     orderBy: [{ company: { name: "asc" } }, { type: "asc" }],
     select: { id: true, assetTag: true, type: true, brand: true, model: true, serialNumber: true, status: true, parentId: true, company: { select: { name: true } } },
+  });
+  const toSign = await db.assetDocument.findMany({
+    where: { personId: s.user.id, status: "PENDIENTE_FIRMA", company: { active: true } },
+    select: { id: true, type: true, number: true },
+    orderBy: { createdAt: "asc" },
   });
   // Cada equipo con sus elementos (monitor, teclado…) debajo.
   const ids = new Set(assets.map((a) => a.id));
@@ -26,6 +32,15 @@ export default async function MyAssetsPage() {
           <Link href="/tickets/nuevo" className="text-blue-700 hover:underline">ticket</Link> y escoja el elemento.
         </p>
       </div>
+      {toSign.length > 0 && (
+        <Card className="border-amber-300 bg-amber-50">
+          <h2 className="font-semibold">Documentos que esperan su firma</h2>
+          <ul className="mt-2 space-y-1 text-sm">
+            {toSign.map((d) => <li key={d.id}><Link href={`/documentos/${d.id}`} className="text-blue-700 hover:underline">{DOC_META[d.type].short} · {docNumber(d.type, d.number)}</Link></li>)}
+          </ul>
+        </Card>
+      )}
+      <p className="text-sm"><Link href="/documentos" className="text-blue-700 hover:underline">Ver todas mis actas e informes</Link></p>
       {assets.length === 0 ? (
         <Card><p className="text-sm text-slate-600">No tiene elementos asignados. Si usa un equipo de la empresa, pida a TI que lo registre a su nombre.</p></Card>
       ) : (

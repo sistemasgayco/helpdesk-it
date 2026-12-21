@@ -106,6 +106,8 @@ export default async function InventoryPage(props: PageProps<"/inventario">) {
             OCS Inventory{ocsPending > 0 && <span className="ml-1.5 rounded-full bg-amber-500 px-1.5 text-xs text-white">{ocsPending}</span>}
           </Link>
           <Link href="/inventario/areas" className="rounded-lg border border-slate-300 px-3 py-2 font-medium hover:bg-slate-50">Áreas</Link>
+          <Link href="/inventario/mantenimientos" className="rounded-lg border border-slate-300 px-3 py-2 font-medium hover:bg-slate-50">Mantenimientos</Link>
+          <Link href="/documentos" className="rounded-lg border border-slate-300 px-3 py-2 font-medium hover:bg-slate-50">Actas e informes</Link>
         </div>
       </div>
 

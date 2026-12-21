@@ -17,6 +17,7 @@ import { Badge, Button, Card, Field, Select } from "@/components/ui";
 import type { Prisma } from "@/generated/prisma/client";
 import { assignAssetAction } from "@/lib/inventory/actions";
 import { computersForUsers } from "@/lib/ocs/sync";
+import { clearSignatureAction } from "@/lib/documents/actions";
 import { mailConfigured } from "@/lib/notify/mail";
 import { welcomePendingWhere } from "@/lib/admin/welcome";
 
@@ -44,7 +45,7 @@ export default async function UsersPage(props: PageProps<"/admin/usuarios">) {
       take: 300,
       select: {
         id: true, name: true, documentNumber: true, email: true, role: true, active: true,
-        mfaEnabled: true, mustChangePassword: true, lastLoginAt: true, welcomeSentAt: true, jobTitle: true, canApprovePurchases: true, directorId: true, areaId: true, windowsUser: true,
+        mfaEnabled: true, mustChangePassword: true, lastLoginAt: true, welcomeSentAt: true, signatureAt: true, jobTitle: true, canApprovePurchases: true, directorId: true, areaId: true, windowsUser: true,
         area: { select: { name: true } },
         director: { select: { name: true } },
         _count: { select: { assets: true } },
@@ -180,6 +181,13 @@ export default async function UsersPage(props: PageProps<"/admin/usuarios">) {
                         <SubmitButton variant="secondary" className="mt-1">Asignarle este equipo</SubmitButton>
                       </ActionForm>
                     ))}
+                    {u.signatureAt && (
+                      <ActionForm action={clearSignatureAction} className="mt-1 flex flex-wrap items-center gap-2">
+                        <input type="hidden" name="userId" value={u.id} />
+                        <span className="text-xs text-slate-500">Firma registrada el {fmt.format(u.signatureAt)}</span>
+                        <SubmitButton variant="secondary">Borrar firma</SubmitButton>
+                      </ActionForm>
+                    )}
                     <p className="text-xs text-slate-400">Último acceso: {u.lastLoginAt ? fmt.format(u.lastLoginAt) : "nunca"}</p>
                     {!u.lastLoginAt && u.active && (
                       <ActionForm action={sendWelcomeAction} className="mt-1 flex flex-wrap items-center gap-2">

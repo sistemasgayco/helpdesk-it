@@ -1,8 +1,11 @@
+/* eslint-disable @next/next/no-img-element -- imágenes en data: URL (firmas y logos), no necesitan optimización */
 import { db } from "@/lib/db";
 import { requireAdmin } from "@/lib/auth/dal";
 import { createCompanyAction, toggleCompanyAction, updateCompanyAction } from "@/lib/admin/actions";
 import { ActionForm, SubmitButton } from "@/components/action-form";
 import { Badge, Card, Field } from "@/components/ui";
+import { setCompanyLogoAction } from "@/lib/documents/actions";
+import { pngDataUrl } from "@/lib/documents/signature";
 
 export const metadata = { title: "Empresas · Helpdesk IT" };
 
@@ -10,7 +13,7 @@ export default async function CompaniesPage() {
   await requireAdmin();
   const companies = await db.company.findMany({
     orderBy: { name: "asc" },
-    include: { _count: { select: { memberships: true } } }, // usuarios finales
+    select: { id: true, name: true, taxId: true, active: true, logoPng: true, _count: { select: { memberships: true } } }, // usuarios finales
   });
 
   return (
@@ -50,6 +53,15 @@ export default async function CompaniesPage() {
                       <Field label="Nombre" name="name" defaultValue={c.name} required maxLength={120} />
                       <Field label="NIT" name="taxId" defaultValue={c.taxId ?? ""} maxLength={30} />
                       <SubmitButton variant="secondary">Guardar</SubmitButton>
+                    </ActionForm>
+                    <ActionForm action={setCompanyLogoAction} className="mt-3 w-64 space-y-2 border-t pt-3">
+                      <input type="hidden" name="companyId" value={c.id} />
+                      {c.logoPng && <img src={pngDataUrl(c.logoPng) ?? ""} alt={`Logo de ${c.name}`} className="max-h-12" />}
+                      <label className="block text-sm">
+                        <span className="text-slate-700">Logo para actas e informes (PNG o JPG)</span>
+                        <input type="file" name="logo" accept=".png,.jpg,.jpeg" required className="mt-1 block w-full text-xs" />
+                      </label>
+                      <SubmitButton variant="secondary">Subir logo</SubmitButton>
                     </ActionForm>
                   </details>
                 </td>

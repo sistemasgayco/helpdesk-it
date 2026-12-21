@@ -5,11 +5,15 @@ import { isStaff, requireUser } from "@/lib/auth/dal";
 import { addComponentAction, assignAssetAction, changeAssetStatusAction, removeComponentAction, returnAssetAction, updateAssetAction } from "@/lib/inventory/actions";
 import { ASSET_STATUSES, ASSET_STATUS_LABEL, COMPONENT_TYPES, assetLabel } from "@/lib/inventory/labels";
 import { ActionForm, SubmitButton } from "@/components/action-form";
-import { Card, Field, Select } from "@/components/ui";
+import { Badge, Card, Field, Select } from "@/components/ui";
 import { StatusBadge } from "../../tickets/badges";
 import { AssetFields, AssetStatusBadge } from "../asset-ui";
 import { STALE_DAYS, daysSince, suggestionsFor } from "@/lib/ocs/sync";
 import { setAssetAreaAction } from "@/lib/ocs/actions";
+import { createDocumentAction } from "@/lib/documents/actions";
+import { DOC_META, DOC_STATUS_LABEL, docNumber } from "@/lib/documents/labels";
+import { lastPreventiveByAsset, nowDate, preventiveState } from "@/lib/documents/access";
+
 
 export const metadata = { title: "Elemento · Helpdesk IT" };
 
@@ -45,6 +49,7 @@ export default async function AssetPage(props: PageProps<"/inventario/[id]">) {
       ocs: true,
       parent: { select: { id: true, assetTag: true, type: true, hostname: true } },
       components: { orderBy: [{ type: "asc" }, { assetTag: "asc" }], select: { id: true, assetTag: true, type: true, brand: true, model: true, serialNumber: true, status: true } },
+      documents: { orderBy: { createdAt: "desc" }, take: 30, select: { id: true, type: true, number: true, status: true, maintenanceKind: true, createdAt: true, person: { select: { name: true } } } },
       events: { orderBy: { createdAt: "desc" }, include: { actor: { select: { name: true } } } },
       tickets: { orderBy: { createdAt: "desc" }, take: 20, select: { id: true, number: true, title: true, status: true, createdAt: true } },
     },
@@ -67,6 +72,7 @@ export default async function AssetPage(props: PageProps<"/inventario/[id]">) {
   const suggestAreas = sugg?.areas.filter((a) => a.id !== asset.areaId) ?? [];
   const staleDays = asset.ocs?.lastSeenAt ? daysSince(asset.ocs.lastSeenAt) : null;
   const isComponent = !!asset.parent;
+  const prev = isComponent ? null : preventiveState((await lastPreventiveByAsset([asset.id])).get(asset.id) ?? null, nowDate());
   // Elementos sueltos de la misma empresa que se pueden asociar a este equipo.
   const candidates = isComponent || retired ? [] : await db.asset.findMany({
     where: {
@@ -194,6 +200,54 @@ export default async function AssetPage(props: PageProps<"/inventario/[id]">) {
                       <SubmitButton variant="secondary">Asociar al equipo</SubmitButton>
                     </>
                   )}
+                </ActionForm>
+              </div>
+            )}
+          </Card>
+        )}
+
+        {!isComponent && (
+          <Card>
+            <div className="flex flex-wrap items-baseline justify-between gap-2">
+              <h2 className="font-semibold">Actas y mantenimientos</h2>
+              {prev && !retired && (
+                <span className={`text-xs ${prev.state === "VENCIDO" || prev.state === "SIN_REGISTRO" ? "font-semibold text-red-700" : prev.state === "PRONTO" ? "font-semibold text-amber-700" : "text-slate-500"}`}>
+                  {prev.last ? `Preventivo: último ${fday.format(prev.last)} · próximo ${fday.format(prev.next!)}` : "Sin mantenimiento preventivo registrado"}
+                </span>
+              )}
+            </div>
+            {asset.documents.length > 0 ? (
+              <ul className="mt-3 divide-y text-sm">
+                {asset.documents.map((d) => (
+                  <li key={d.id} className="flex flex-wrap items-center justify-between gap-2 py-2">
+                    <Link href={`/documentos/${d.id}`} className="text-blue-700 hover:underline">
+                      {DOC_META[d.type].short}{d.maintenanceKind ? ` ${d.maintenanceKind === "PREVENTIVO" ? "preventivo" : "correctivo"}` : ""} · {docNumber(d.type, d.number)}
+                    </Link>
+                    <span className="flex items-center gap-2 text-xs text-slate-500">{d.person?.name} · {fday.format(d.createdAt)} <Badge>{DOC_STATUS_LABEL[d.status]}</Badge></span>
+                  </li>
+                ))}
+              </ul>
+            ) : (
+              <p className="mt-2 text-sm text-slate-500">Sin documentos.</p>
+            )}
+            {!retired && (
+              <div className="mt-4 flex flex-wrap gap-2 border-t pt-4">
+                <ActionForm action={createDocumentAction} className="">
+                  <input type="hidden" name="assetId" value={asset.id} />
+                  <input type="hidden" name="type" value="ACTA_ENTREGA" />
+                  <SubmitButton variant="secondary">Nueva acta de entrega</SubmitButton>
+                </ActionForm>
+                <ActionForm action={createDocumentAction} className="">
+                  <input type="hidden" name="assetId" value={asset.id} />
+                  <input type="hidden" name="type" value="MANTENIMIENTO" />
+                  <input type="hidden" name="kind" value="PREVENTIVO" />
+                  <SubmitButton variant="secondary">Mantenimiento preventivo</SubmitButton>
+                </ActionForm>
+                <ActionForm action={createDocumentAction} className="">
+                  <input type="hidden" name="assetId" value={asset.id} />
+                  <input type="hidden" name="type" value="MANTENIMIENTO" />
+                  <input type="hidden" name="kind" value="CORRECTIVO" />
+                  <SubmitButton variant="secondary">Mantenimiento correctivo</SubmitButton>
                 </ActionForm>
               </div>
             )}
