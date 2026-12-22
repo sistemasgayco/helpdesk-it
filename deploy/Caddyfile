@@ -1,0 +1,13 @@
+# Caddy delante de Helpdesk IT (red interna). Copiar a /etc/caddy/Caddyfile.
+# Caddy redirige solo de http:// a https://.
+# «tls internal» usa la autoridad de certificados local de Caddy: para que los
+# navegadores no muestren aviso, instale en los equipos (por GPO) el certificado raíz
+# /var/lib/caddy/.local/share/caddy/pki/authorities/local/root.crt
+# Si la empresa tiene un certificado propio para *.transportesgayco.com, reemplace
+# «tls internal» por:  tls /etc/caddy/certs/cert.pem /etc/caddy/certs/key.pem
+helpdesk.transportesgayco.com, 192.168.0.29 {
+	tls internal
+	encode zstd gzip
+	reverse_proxy 127.0.0.1:3000
+}
+
