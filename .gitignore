@@ -48,3 +48,11 @@ next-env.d.ts
 
 # archivos subidos (cotizaciones, facturas)
 /storage/
+
+# copias, volcados y archivos temporales de editores
+*.dump
+*.sql.gz
+*.swp
+.*.swp
+/seed.sql
+/tokens.json
