@@ -1,18 +1,11 @@
 # Caddy delante de Helpdesk IT (red interna). Copiar a /etc/caddy/Caddyfile.
 # Caddy redirige solo de http:// a https://.
-#
-# Certificado del dominio (GoDaddy), fuera del repositorio, en /etc/caddy/certs/:
-#   helpdesk.crt  = certificado del servidor + cadena intermedia de GoDaddy (gd_bundle-g2.crt) concatenados
-#   helpdesk.key  = llave privada (dueño root, grupo caddy, permisos 640)
-# Al renovar el certificado: reemplazar ambos archivos y `sudo systemctl reload caddy`.
+# Certificado Let's Encrypt de helpdesk.transportesgayco.com, emitido con certbot
+# (validación DNS manual) y copiado a /etc/caddy/certs/ (fuera del repositorio).
+# Al renovarlo: copiar fullchain.pem → cert.pem y privkey.pem → key.pem, y
+# `sudo systemctl reload caddy`.
 helpdesk.transportesgayco.com {
-	tls /etc/caddy/certs/helpdesk.crt /etc/caddy/certs/helpdesk.key
+	tls /etc/caddy/certs/cert.pem /etc/caddy/certs/key.pem
 	encode zstd gzip
 	reverse_proxy 127.0.0.1:3000
-}
-
-# Quien entre por la IP se envía al nombre (el certificado no cubre la IP).
-https://192.168.0.29, http://192.168.0.29 {
-	tls internal
-	redir https://helpdesk.transportesgayco.com{uri} permanent
 }
