@@ -38,10 +38,11 @@ try {
   if (!documentNumber) throw new Error("Número de documento no válido: use solo números y letras (4 a 20)");
 
   const existing = await db.user.findUnique({ where: { documentNumber } });
+  // A un usuario eliminado se le borró el correo: hay que volver a pedirlo.
   const name = existing ? existing.name : await ask("Nombre completo: ");
-  const email = existing ? existing.email : (await ask("Correo de contacto: ")).toLowerCase();
+  const email = existing && !existing.deletedAt ? existing.email : (await ask("Correo de contacto: ")).toLowerCase();
   if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) throw new Error("Correo no válido");
-  if (!existing && (await db.user.findUnique({ where: { email } }))) throw new Error("Ese correo ya está registrado con otro documento");
+  if ((!existing || existing.deletedAt) && (await db.user.findUnique({ where: { email } }))) throw new Error("Ese correo ya está registrado con otro documento");
 
   let password = "";
   for (;;) {
@@ -56,7 +57,7 @@ try {
   const passwordHash = await hashPassword(password);
 
   const user = existing
-    ? await db.user.update({ where: { id: existing.id }, data: { role: "ADMINISTRADOR", active: true, passwordHash, mustChangePassword: false, passwordChangedAt: new Date() } })
+    ? await db.user.update({ where: { id: existing.id }, data: { email, role: "ADMINISTRADOR", active: true, deletedAt: null, passwordHash, mustChangePassword: false, passwordChangedAt: new Date() } })
     : await db.user.create({ data: { documentNumber, email, name, passwordHash, role: "ADMINISTRADOR", passwordChangedAt: new Date() } });
 
   if (companyName) {

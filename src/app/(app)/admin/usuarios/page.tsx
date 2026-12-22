@@ -4,6 +4,7 @@ import {
   addCompanyAction,
   changeRoleAction,
   createUserAction,
+  deleteUserAction,
   removeCompanyAction,
   resetMfaAction,
   resetPasswordAction,
@@ -13,11 +14,13 @@ import {
   updateUserAction,
 } from "@/lib/admin/actions";
 import { ActionForm, SubmitButton } from "@/components/action-form";
-import { Badge, Button, Card, Field, Select } from "@/components/ui";
+import { Alert, Badge, Button, Card, Field, Select } from "@/components/ui";
+import type { DeleteResult } from "@/lib/admin/delete-user";
 import type { Prisma } from "@/generated/prisma/client";
 import { assignAssetAction } from "@/lib/inventory/actions";
 import { computersForUsers } from "@/lib/ocs/sync";
 import { clearSignatureAction } from "@/lib/documents/actions";
+import { OPEN_STATUSES } from "@/lib/tickets/labels";
 import { mailConfigured } from "@/lib/notify/mail";
 import { welcomePendingWhere } from "@/lib/admin/welcome";
 
@@ -32,7 +35,13 @@ export default async function UsersPage(props: PageProps<"/admin/usuarios">) {
   const q = typeof sp.q === "string" ? sp.q.trim().slice(0, 100) : "";
   const empresa = typeof sp.empresa === "string" ? sp.empresa.slice(0, 40) : "";
 
+  // Resultado de la última eliminación (sale de la auditoría, no de la dirección).
+  const deletedId = typeof sp.eliminado === "string" ? sp.eliminado.slice(0, 40) : "";
+  const deletedLog = deletedId ? await db.auditLog.findFirst({ where: { action: "user.deleted", targetId: deletedId }, orderBy: { createdAt: "desc" }, select: { detail: true } }) : null;
+  const deleted = deletedLog?.detail as DeleteResult | undefined;
+
   const where: Prisma.UserWhereInput = {
+    deletedAt: null,
     ...(q ? { OR: [{ name: { contains: q, mode: "insensitive" } }, { documentNumber: { contains: q.toUpperCase().replace(/[\s.-]/g, "") } }, { email: { contains: q, mode: "insensitive" } }] } : {}),
     ...(empresa === "ti" ? { role: { in: ["TECNICO", "ADMINISTRADOR"] } } : empresa ? { memberships: { some: { companyId: empresa } } } : {}),
   };
@@ -48,7 +57,7 @@ export default async function UsersPage(props: PageProps<"/admin/usuarios">) {
         mfaEnabled: true, mustChangePassword: true, lastLoginAt: true, welcomeSentAt: true, signatureAt: true, jobTitle: true, canApprovePurchases: true, directorId: true, areaId: true, windowsUser: true,
         area: { select: { name: true } },
         director: { select: { name: true } },
-        _count: { select: { assets: true } },
+        _count: { select: { assets: true, ticketsAssigned: { where: { status: { in: OPEN_STATUSES } } }, documentsReceived: { where: { status: "PENDIENTE_FIRMA" } } } },
         memberships: { select: { company: { select: { id: true, name: true } } }, orderBy: { company: { name: "asc" } } },
       },
     }),
@@ -77,6 +86,16 @@ export default async function UsersPage(props: PageProps<"/admin/usuarios">) {
           Técnicos y administradores trabajan en <strong>todas</strong> las empresas. Los usuarios solo ven las empresas que les asigne.
         </p>
       </div>
+
+      {deleted && (
+        <Alert kind="success">
+          Se eliminó a {deleted.name}.{" "}
+          {deleted.kept ? "Tenía historial: sus registros se conservan con su nombre." : "No tenía historial: se borró por completo."}
+          {deleted.assets > 0 && ` ${deleted.assets} elemento(s) quedaron sin asignar en el inventario.`}
+          {deleted.tickets > 0 && ` ${deleted.tickets} ticket(s) abiertos se reasignaron a su grupo o quedaron sin responsable.`}
+          {deleted.purchases > 0 && ` ${deleted.purchases} compra(s) que esperaban su aprobación pasaron a Gerencia.`}
+        </Alert>
+      )}
 
       <Card>
         <h2 className="mb-4 font-semibold">Crear usuario</h2>
@@ -283,6 +302,20 @@ export default async function UsersPage(props: PageProps<"/admin/usuarios">) {
                           <input type="hidden" name="userId" value={u.id} />
                           <SubmitButton variant={u.active ? "danger" : "secondary"}>{u.active ? "Desactivar cuenta" : "Activar cuenta"}</SubmitButton>
                         </ActionForm>
+                        <details>
+                          <summary className="cursor-pointer text-sm text-red-700">Eliminar usuario</summary>
+                          <ActionForm action={deleteUserAction} className="mt-2 max-w-64 space-y-2 rounded-lg border border-red-200 bg-red-50 p-3 text-xs text-slate-700">
+                            <input type="hidden" name="userId" value={u.id} />
+                            <input type="hidden" name="q" value={q} />
+                            <input type="hidden" name="empresa" value={empresa} />
+                            <p>Pierde el acceso y sale de las listas. Si tiene tickets, compras o actas, esos registros se conservan con su nombre.</p>
+                            {u._count.assets > 0 && <p><strong>{u._count.assets}</strong> elemento(s) a su nombre quedarán sin asignar.</p>}
+                            {u._count.ticketsAssigned > 0 && <p><strong>{u._count.ticketsAssigned}</strong> ticket(s) abiertos que atiende pasarán a otro técnico de su grupo o quedarán sin responsable.</p>}
+                            {u._count.documentsReceived > 0 && <p><strong>{u._count.documentsReceived}</strong> acta(s) esperan su firma y ya no podrá firmarlas.</p>}
+                            <label className="flex items-start gap-2 font-medium"><input type="checkbox" name="confirm" className="mt-0.5 size-4" /> Confirmo que quiero eliminar a {u.name}</label>
+                            <SubmitButton variant="danger">Eliminar</SubmitButton>
+                          </ActionForm>
+                        </details>
                       </div>
                     )}
                   </td>

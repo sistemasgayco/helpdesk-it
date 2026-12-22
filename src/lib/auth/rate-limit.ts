@@ -1,19 +1,44 @@
 import "server-only";
 import { db } from "@/lib/db";
-import type { AttemptKind } from "@/generated/prisma/client";
+import type { AttemptKind, Prisma } from "@/generated/prisma/client";
 
-export const WINDOW_MS = 15 * 60 * 1000;
-const MAX_PER_KEY = 5; // fallos por cuenta en la ventana
-const MAX_PER_IP = 30; // fallos por IP en la ventana (solo con proxy de confianza)
+const SETTING_KEY = "loginLock";
+export const LOCK_MINUTES = { default: 15, min: 1, max: 1440 };
+export const MAX_PER_KEY = 5; // fallos por cuenta dentro del tiempo de espera
+const MAX_PER_IP = 30; // fallos por IP dentro del tiempo de espera (solo con proxy de confianza)
 
-/** true si la cuenta (o la IP) superó el número de fallos permitidos. */
-export async function isRateLimited(kind: AttemptKind, key: string, ip: string | null): Promise<boolean> {
-  const since = new Date(Date.now() - WINDOW_MS);
+/** Minutos de espera tras demasiados fallos (lo cambia el administrador en /admin/seguridad). */
+export async function getLockMinutes(): Promise<number> {
+  const row = await db.setting.findUnique({ where: { key: SETTING_KEY } });
+  const n = (row?.value as { minutes?: unknown } | undefined)?.minutes;
+  return typeof n === "number" && Number.isInteger(n) && n >= LOCK_MINUTES.min && n <= LOCK_MINUTES.max ? n : LOCK_MINUTES.default;
+}
+
+export async function saveLockMinutes(minutes: number) {
+  await db.setting.upsert({ where: { key: SETTING_KEY }, create: { key: SETTING_KEY, value: { minutes } }, update: { value: { minutes } } });
+}
+
+/** Fin del bloqueo: el tiempo de espera cuenta desde el último fallo. 0 si no hay bloqueo. */
+async function blockedUntil(where: Prisma.LoginAttemptWhereInput, max: number, windowMs: number): Promise<number> {
+  const last = await db.loginAttempt.findFirst({
+    where: { ...where, success: false, createdAt: { gte: new Date(Date.now() - windowMs) } },
+    orderBy: { createdAt: "desc" },
+    select: { createdAt: true },
+  });
+  if (!last) return 0;
+  const since = new Date(last.createdAt.getTime() - windowMs);
+  const fails = await db.loginAttempt.count({ where: { ...where, success: false, createdAt: { gte: since } } });
+  return fails >= max ? last.createdAt.getTime() + windowMs : 0;
+}
+
+/** Minutos que faltan para volver a intentar si la cuenta (o la IP) superó los fallos permitidos; 0 si puede intentar. */
+export async function minutesBlocked(kind: AttemptKind, key: string, ip: string | null): Promise<number> {
+  const windowMs = (await getLockMinutes()) * 60_000;
   const [byKey, byIp] = await Promise.all([
-    db.loginAttempt.count({ where: { kind, key, success: false, createdAt: { gte: since } } }),
-    ip ? db.loginAttempt.count({ where: { ip, success: false, createdAt: { gte: since } } }) : 0,
+    blockedUntil({ kind, key }, MAX_PER_KEY, windowMs),
+    ip ? blockedUntil({ ip }, MAX_PER_IP, windowMs) : 0,
   ]);
-  return byKey >= MAX_PER_KEY || byIp >= MAX_PER_IP;
+  return Math.max(0, Math.ceil((Math.max(byKey, byIp) - Date.now()) / 60_000));
 }
 
 export async function recordAttempt(kind: AttemptKind, key: string, ip: string | null, success: boolean) {

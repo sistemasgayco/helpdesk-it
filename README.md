@@ -98,8 +98,11 @@ verificación en dos pasos. Desde ahí todo se gestiona en la web, en **Administ
 - Sesiones en PostgreSQL: en la cookie va un token aleatorio de 256 bits y en la base
   solo su SHA-256. Cookie `HttpOnly` + `SameSite=Lax`; token nuevo tras el segundo factor.
   Caducan a las 12 h o tras 2 h de inactividad. Cambiar la contraseña cierra las demás sesiones.
-- Bloqueo de 15 minutos tras 5 fallos de contraseña o de código por cuenta
-  (y por IP cuando hay un proxy de confianza, `TRUST_PROXY=true`).
+- Bloqueo tras 5 fallos de contraseña o de código por cuenta
+  (y por IP cuando hay un proxy de confianza, `TRUST_PROXY=true`). La espera es de 15 minutos,
+  contados desde el último fallo; el administrador la cambia en `/admin/seguridad`.
+- Eliminar un usuario (`/admin/usuarios`) lo borra por completo si no tiene historial; si lo
+  tiene, borra su acceso y sus datos y conserva los registros con su nombre (`User.deletedAt`).
 - Aislamiento por empresa: la empresa activa sale de la sesión y en cada petición se
   comprueba que el usuario pueda trabajar en ella (`src/lib/auth/dal.ts`). Cambiar el
   rol de alguien cierra sus sesiones.

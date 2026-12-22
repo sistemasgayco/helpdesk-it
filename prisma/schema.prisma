@@ -76,6 +76,9 @@ model User {
   name           String
   passwordHash   String?
   active         Boolean  @default(true)
+  // Eliminado por un administrador pero con historial: no puede entrar ni aparece en
+  // listas; solo queda su nombre y documento en los registros. Siempre con active = false.
+  deletedAt      DateTime?
   createdAt      DateTime @default(now())
 
   // Rol de la persona en la plataforma:

@@ -30,10 +30,13 @@ const LABELS: Record<string, string> = {
   "user.deactivated": "Desactivó cuenta",
   "user.activated": "Activó cuenta",
   "user.updated": "Editó datos del usuario",
+  "user.deleted": "Eliminó usuario",
+  "user.restored": "Volvió a crear a un usuario eliminado",
   "category.created": "Creó categoría de tickets",
   "category.deleted": "Borró categoría de tickets",
   "category.updated": "Editó categoría de tickets",
   "settings.business_hours": "Cambió el horario de atención",
+  "settings.login_lock": "Cambió la espera por intentos fallidos",
   "admin.created_cli": "Administrador creado por consola",
   "admin.promoted_cli": "Administrador promovido por consola",
 };
@@ -48,6 +51,16 @@ export default async function AuditPage() {
   const users = new Map(
     (await db.user.findMany({ where: { id: { in: ids } }, select: { id: true, name: true } })).map((u) => [u.id, u.name]),
   );
+
+  // Los usuarios borrados por completo ya no están en la tabla: su nombre quedó en la auditoría.
+  const missing = ids.filter((id) => !users.has(id));
+  if (missing.length) {
+    const gone = await db.auditLog.findMany({ where: { action: "user.deleted", targetId: { in: missing } }, select: { targetId: true, detail: true } });
+    for (const g of gone) {
+      const name = (g.detail as { name?: string } | null)?.name;
+      if (g.targetId && name) users.set(g.targetId, name);
+    }
+  }
 
   return (
     <div className="space-y-6">

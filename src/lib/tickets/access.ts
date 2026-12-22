@@ -34,7 +34,7 @@ export async function findVisibleTicket(user: Viewer, ticketId: string) {
     include: {
       company: { select: { id: true, name: true } },
       category: { select: { id: true, name: true, parent: { select: { name: true } } } },
-      requester: { select: { id: true, name: true, documentNumber: true, email: true } },
+      requester: { select: { id: true, name: true, documentNumber: true, email: true, deletedAt: true } },
       assignee: { select: { id: true, name: true } },
       group: { select: { id: true, name: true } },
       asset: { select: { id: true, assetTag: true, type: true, brand: true, model: true, serialNumber: true } },

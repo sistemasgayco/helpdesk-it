@@ -7,7 +7,7 @@ import { audit } from "@/lib/audit";
 import { clientIp } from "@/lib/request";
 import { decrypt, encrypt } from "./crypto";
 import { burnPasswordCheck, hashPassword, normalizeDocument, passwordPolicyError, verifyPassword } from "./password";
-import { isRateLimited, pruneAuthTables, recordAttempt } from "./rate-limit";
+import { getLockMinutes, minutesBlocked, pruneAuthTables, recordAttempt } from "./rate-limit";
 import { createSession, destroyCurrentSession, getRawSession, revokeUserSessions } from "./session";
 import { generateRecoveryCodes, hashRecoveryCode, normalizeRecoveryCode, verifyTotp } from "./totp";
 import { accessibleCompanies, canAccessCompany, requireUser } from "./dal";
@@ -15,7 +15,8 @@ import { accessibleCompanies, canAccessCompany, requireUser } from "./dal";
 export type FormState = { error?: string; ok?: string } | undefined;
 
 const GENERIC_LOGIN_ERROR = "Número de documento o contraseña incorrectos.";
-const BLOCKED_ERROR = "Demasiados intentos fallidos. Espere 15 minutos e inténtelo de nuevo.";
+const blockedError = (minutes: number) =>
+  `Demasiados intentos fallidos. Espere ${minutes} ${minutes === 1 ? "minuto" : "minutos"} e inténtelo de nuevo.`;
 const MAX_MFA_FAILURES_PER_SESSION = 5;
 
 function str(fd: FormData, name: string, max = 200): string {
@@ -48,9 +49,10 @@ export async function loginAction(_prev: FormState, fd: FormData): Promise<FormS
   if (!doc || !password || password.length > 128) return { error: GENERIC_LOGIN_ERROR };
 
   const ip = await clientIp();
-  if (await isRateLimited("PASSWORD", doc, ip)) {
+  const wait = await minutesBlocked("PASSWORD", doc, ip);
+  if (wait > 0) {
     await audit({ action: "login.blocked", detail: { document: doc } });
-    return { error: BLOCKED_ERROR };
+    return { error: blockedError(wait) };
   }
 
   const user = await db.user.findUnique({
@@ -80,10 +82,11 @@ export async function verifyMfaAction(_prev: FormState, fd: FormData): Promise<F
   if (!s || s.stage !== "PENDING_MFA" || !s.user.mfaEnabled) redirect("/login");
 
   const ip = await clientIp();
-  if (await isRateLimited("MFA", s.userId, ip)) {
+  const wait = await minutesBlocked("MFA", s.userId, ip);
+  if (wait > 0) {
     await db.session.deleteMany({ where: { id: s.id } });
     await audit({ action: "login.blocked", actorId: s.userId, detail: { factor: "mfa" } });
-    return { error: BLOCKED_ERROR };
+    return { error: blockedError(wait) };
   }
 
   const input = str(fd, "code", 40).trim();
@@ -115,7 +118,7 @@ export async function verifyMfaAction(_prev: FormState, fd: FormData): Promise<F
     const updated = await db.session.update({ where: { id: s.id }, data: { mfaFailures: { increment: 1 } } });
     if (updated.mfaFailures >= MAX_MFA_FAILURES_PER_SESSION) {
       await destroyCurrentSession();
-      return { error: BLOCKED_ERROR };
+      return { error: blockedError((await minutesBlocked("MFA", s.userId, ip)) || (await getLockMinutes())) };
     }
     return { error: "Código incorrecto o ya utilizado." };
   }
@@ -139,7 +142,7 @@ export async function setupMfaAction(_prev: FormState, fd: FormData): Promise<Fo
     const updated = await db.session.update({ where: { id: s.id }, data: { mfaFailures: { increment: 1 } } });
     if (updated.mfaFailures >= MAX_MFA_FAILURES_PER_SESSION) {
       await destroyCurrentSession();
-      return { error: BLOCKED_ERROR };
+      return { error: "Demasiados códigos incorrectos. Vuelva a iniciar sesión." };
     }
     return { error: "El código no coincide. Revise que la hora del teléfono esté bien y pruebe con el código actual." };
   }
