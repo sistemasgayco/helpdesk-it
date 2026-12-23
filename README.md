@@ -100,7 +100,8 @@ verificación en dos pasos. Desde ahí todo se gestiona en la web, en **Administ
   Caducan a las 12 h o tras 2 h de inactividad. Cambiar la contraseña cierra las demás sesiones.
 - Bloqueo tras 5 fallos de contraseña o de código por cuenta
   (y por IP cuando hay un proxy de confianza, `TRUST_PROXY=true`). La espera es de 15 minutos,
-  contados desde el último fallo; el administrador la cambia en `/admin/seguridad`.
+  contados desde el último fallo; el administrador la cambia en `/admin/seguridad`
+  y puede desbloquear a una persona de inmediato en `/admin/usuarios`.
 - Eliminar un usuario (`/admin/usuarios`) lo borra por completo si no tiene historial; si lo
   tiene, borra su acceso y sus datos y conserva los registros con su nombre (`User.deletedAt`).
 - Aislamiento por empresa: la empresa activa sale de la sesión y en cada petición se

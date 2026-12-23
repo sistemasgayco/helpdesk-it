@@ -11,8 +11,10 @@ import {
   sendWelcomeAction,
   sendWelcomeAllAction,
   toggleUserActiveAction,
+  unlockUserAction,
   updateUserAction,
 } from "@/lib/admin/actions";
+import { lockedUsers } from "@/lib/auth/rate-limit";
 import { ActionForm, SubmitButton } from "@/components/action-form";
 import { Alert, Badge, Button, Card, Field, Select } from "@/components/ui";
 import type { DeleteResult } from "@/lib/admin/delete-user";
@@ -71,6 +73,7 @@ export default async function UsersPage(props: PageProps<"/admin/usuarios">) {
   const pendingByCompany = await Promise.all(
     companies.map(async (c) => ({ ...c, n: await db.user.count({ where: { ...welcomePendingWhere, role: "USUARIO", memberships: { some: { companyId: c.id } } } }) })),
   );
+  const locked = await lockedUsers(users);
   const canMail = mailConfigured();
 
   // Equipos de OCS sin dueño cuyo TAG o usuario de Windows coincide con la persona.
@@ -286,6 +289,16 @@ export default async function UsersPage(props: PageProps<"/admin/usuarios">) {
                     {u.mustChangePassword && <Badge>Contraseña temporal</Badge>}
                     {u.canApprovePurchases && <Badge>Aprueba compras</Badge>}
                     {!u.active && <Badge>Desactivado</Badge>}
+                    {/* El formulario queda siempre montado para que se vea el resultado al desbloquear. */}
+                    <ActionForm action={unlockUserAction} className="space-y-2">
+                      <input type="hidden" name="userId" value={u.id} />
+                      {locked.has(u.id) && (
+                        <>
+                          <p className="text-xs font-medium text-red-700">Bloqueado por intentos fallidos: faltan {locked.get(u.id)} min</p>
+                          <SubmitButton variant="secondary">Desbloquear</SubmitButton>
+                        </>
+                      )}
+                    </ActionForm>
                   </td>
                   <td data-label="Acciones" className="px-4 py-3">
                     {!self && (

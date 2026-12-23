@@ -49,6 +49,32 @@ export async function recordAttempt(kind: AttemptKind, key: string, ip: string |
   }
 }
 
+/** Minutos de bloqueo por id de usuario (contraseña o código); solo aparecen los que están bloqueados ahora. */
+export async function lockedUsers(users: { id: string; documentNumber: string }[]): Promise<Map<string, number>> {
+  const windowMs = (await getLockMinutes()) * 60_000;
+  const byKey = new Map(users.flatMap((u) => [[`PASSWORD:${u.documentNumber}`, u.id], [`MFA:${u.id}`, u.id]]));
+  const recent = await db.loginAttempt.groupBy({
+    by: ["kind", "key"],
+    where: { success: false, createdAt: { gte: new Date(Date.now() - windowMs) }, key: { in: users.flatMap((u) => [u.documentNumber, u.id]) } },
+  });
+  const locked = new Map<string, number>();
+  for (const { kind, key } of recent) {
+    const userId = byKey.get(`${kind}:${key}`);
+    if (!userId) continue;
+    const minutes = await minutesBlocked(kind, key, null);
+    if (minutes > 0) locked.set(userId, Math.max(minutes, locked.get(userId) ?? 0));
+  }
+  return locked;
+}
+
+/** Quita el bloqueo de una persona: borra sus fallos de contraseña y de código. Devuelve cuántos había. */
+export async function clearFailedAttempts(user: { id: string; documentNumber: string }): Promise<number> {
+  const { count } = await db.loginAttempt.deleteMany({
+    where: { success: false, OR: [{ kind: "PASSWORD", key: user.documentNumber }, { kind: "MFA", key: user.id }] },
+  });
+  return count;
+}
+
 /** Limpieza oportunista de registros viejos. */
 export async function pruneAuthTables() {
   const old = new Date(Date.now() - 30 * 24 * 60 * 60 * 1000);

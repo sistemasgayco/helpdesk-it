@@ -11,7 +11,7 @@ import { db } from "@/lib/db";
 import { audit } from "@/lib/audit";
 import { requireAdmin } from "@/lib/auth/dal";
 import { generateTempPassword, hashPassword, normalizeDocument } from "@/lib/auth/password";
-import { getLockMinutes, LOCK_MINUTES, saveLockMinutes } from "@/lib/auth/rate-limit";
+import { clearFailedAttempts, getLockMinutes, LOCK_MINUTES, saveLockMinutes } from "@/lib/auth/rate-limit";
 import { revokeUserSessions } from "@/lib/auth/session";
 import type { FormState } from "@/lib/auth/actions";
 import type { Role } from "@/generated/prisma/client";
@@ -137,6 +137,16 @@ export async function toggleUserActiveAction(_prev: FormState, fd: FormData): Pr
   if (user.active) await revokeUserSessions(userId);
   await audit({ action: user.active ? "user.deactivated" : "user.activated", actorId: admin.userId, targetId: userId });
   return done(user.active ? "Cuenta desactivada: ya no puede iniciar sesión." : "Cuenta activada.");
+}
+
+/** Quita de inmediato el bloqueo por intentos fallidos. No cambia la contraseña ni la verificación en dos pasos. */
+export async function unlockUserAction(_prev: FormState, fd: FormData): Promise<FormState> {
+  const admin = await requireAdmin();
+  const user = await db.user.findFirst({ where: { id: str(fd, "userId", 40), deletedAt: null }, select: { id: true, documentNumber: true } });
+  if (!user) return { error: "Usuario no encontrado." };
+  const cleared = await clearFailedAttempts(user);
+  await audit({ action: "user.unlocked", actorId: admin.userId, targetId: user.id, detail: { cleared } });
+  return done("Desbloqueado: ya puede volver a iniciar sesión.");
 }
 
 /** Elimina a la persona. La página se recarga porque su fila desaparece. */

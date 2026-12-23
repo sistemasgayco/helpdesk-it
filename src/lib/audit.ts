@@ -33,6 +33,7 @@ export type AuditAction =
   | "user.mfa_reset"
   | "user.deactivated"
   | "user.activated"
+  | "user.unlocked"
   | "user.updated"
   | "user.deleted"
   | "user.restored"

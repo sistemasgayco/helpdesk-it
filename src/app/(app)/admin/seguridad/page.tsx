@@ -33,7 +33,7 @@ export default async function SecurityPage() {
           <SubmitButton>Guardar</SubmitButton>
         </ActionForm>
         <p className="mt-4 text-sm text-slate-600">
-          Tras {MAX_PER_KEY} fallos seguidos de contraseña o de código, la cuenta debe esperar este tiempo, contado desde el último fallo. El cambio aplica de inmediato, también a quien ya esté esperando.
+          Tras {MAX_PER_KEY} fallos seguidos de contraseña o de código, la cuenta debe esperar este tiempo, contado desde el último fallo. El cambio aplica de inmediato, también a quien ya esté esperando. Para quitar el bloqueo a una sola persona, use «Desbloquear» en Usuarios.
         </p>
       </Card>
     </div>

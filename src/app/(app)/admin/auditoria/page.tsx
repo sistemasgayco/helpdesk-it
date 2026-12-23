@@ -29,6 +29,7 @@ const LABELS: Record<string, string> = {
   "user.mfa_reset": "Restableció MFA",
   "user.deactivated": "Desactivó cuenta",
   "user.activated": "Activó cuenta",
+  "user.unlocked": "Quitó el bloqueo por intentos",
   "user.updated": "Editó datos del usuario",
   "user.deleted": "Eliminó usuario",
   "user.restored": "Volvió a crear a un usuario eliminado",
