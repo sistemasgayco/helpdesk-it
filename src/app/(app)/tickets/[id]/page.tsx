@@ -181,7 +181,7 @@ export default async function TicketPage(props: PageProps<"/tickets/[id]">) {
               {v.staff && <dd className="text-xs text-slate-500">Doc. {ticket.requester.documentNumber} · {ticket.requester.deletedAt ? "usuario eliminado" : ticket.requester.email}</dd>}</div>
             <div><dt className="text-xs uppercase text-slate-500">Asignado a</dt><dd>{ticket.assignee?.name ?? "Sin asignar"}</dd></div>
             <div><dt className="text-xs uppercase text-slate-500">Categoría</dt><dd>{categoryName ?? "Sin categoría"}</dd>
-              {link && <dd className="mt-1 break-words"><a href={link.url} target="_blank" rel="noopener noreferrer" className="text-blue-700 hover:underline">{link.label} ↗</a></dd>}</div>
+              {link && <dd className="mt-1 break-words">{ticket.requesterId === v.user.id ? "Debe llenar: " : "El solicitante debe llenar: "}<a href={link.url} target="_blank" rel="noopener noreferrer" className="text-blue-700 hover:underline">{link.label} ↗</a></dd>}</div>
             {ticket.group && <div><dt className="text-xs uppercase text-slate-500">Grupo</dt><dd>{ticket.group.name}</dd></div>}
             <div>
               <dt className="text-xs uppercase text-slate-500">Elemento</dt>

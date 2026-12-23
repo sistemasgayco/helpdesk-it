@@ -41,9 +41,10 @@ export function CategorySelect({ tree, defaultValue, required, showLink }: { tre
         )}
       </Select>
       {link && (
-        <p className="mt-2 break-words text-sm">
-          Enlace de esta categoría: <a href={link.url} target="_blank" rel="noopener noreferrer" className="font-medium text-blue-700 hover:underline">{link.label} ↗</a>
-        </p>
+        <div role="status" className="mt-2 rounded-lg border border-amber-300 bg-amber-50 p-3 text-sm text-amber-900">
+          <p><strong>Debe llenar este enlace</strong> para que TI pueda atender su solicitud. Se abre en otra pestaña; después vuelva aquí y cree el ticket.</p>
+          <a href={link.url} target="_blank" rel="noopener noreferrer" className="mt-2 inline-block max-w-full break-words rounded-lg bg-amber-700 px-4 py-2 font-medium text-white hover:bg-amber-800">{link.label} ↗</a>
+        </div>
       )}
     </div>
   );

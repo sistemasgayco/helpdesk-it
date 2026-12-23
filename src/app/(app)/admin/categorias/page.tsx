@@ -52,7 +52,7 @@ function SlaFields({ mode, hours, parent }: { mode: Mode; hours?: number | null;
 function LinkFields({ url, label, inherits }: { url?: string | null; label?: string | null; inherits?: boolean }) {
   return (
     <div className="grid gap-2 sm:grid-cols-2">
-      <Field label="Enlace (opcional)" name="linkUrl" type="url" maxLength={1000} defaultValue={url ?? ""} placeholder={inherits ? "Igual que la categoría" : "https://…"} />
+      <Field label="Enlace por llenar (opcional)" name="linkUrl" type="url" maxLength={1000} defaultValue={url ?? ""} placeholder={inherits ? "Igual que la categoría" : "https://…"} />
       <Field label="Texto del enlace" name="linkLabel" maxLength={80} defaultValue={label ?? ""} placeholder="Ej.: Formato de solicitud" />
     </div>
   );
@@ -120,7 +120,7 @@ export default async function CategoriesPage() {
           estimado en cada ticket, según la solicitud. Una subcategoría sin ANS ni grupo propio hereda los de su categoría. El{" "}
           <Link href="/admin/grupos" className="text-blue-700 hover:underline">grupo de técnicos</Link> recibe los tickets automáticamente.
           «Pedir elemento» obliga a escoger el equipo afectado al crear el ticket.
-          El enlace, si lo hay, aparece al crear el ticket y dentro de él.
+          Si pone un enlace, al elegir la categoría en un ticket nuevo se le indica al usuario que debe llenarlo.
         </p>
       </div>
 
