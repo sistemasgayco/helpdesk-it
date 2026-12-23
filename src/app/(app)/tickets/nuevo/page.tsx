@@ -86,7 +86,7 @@ export default async function NewTicketPage(props: PageProps<"/tickets/nuevo">) 
             <Select label="Prioridad" name="priority" defaultValue="MEDIA">
               {PRIORITIES.map((p) => <option key={p} value={p}>{PRIORITY_LABEL[p]}</option>)}
             </Select>
-            <CategorySelect tree={categories} required={categories.length > 0} />
+            <CategorySelect tree={categories} required={categories.length > 0} showLink />
           </div>
           <div>
             {/* Si el usuario tiene un solo equipo, queda escogido de una vez. */}

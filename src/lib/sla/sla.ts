@@ -30,21 +30,26 @@ export async function saveBusinessHours(cfg: BusinessHours) {
   });
 }
 
-/** ANS (en minutos hábiles) de una categoría o subcategoría; la subcategoría hereda de su categoría. */
-export async function slaMinutesForCategory(categoryId: string | null): Promise<number | null> {
-  if (!categoryId) return null;
+/**
+ * ANS de una categoría o subcategoría; la subcategoría hereda el modo y las horas de su categoría.
+ * Si es manual no hay minutos: los define TI en cada ticket.
+ */
+export async function slaForCategory(categoryId: string | null): Promise<{ manual: boolean; minutes: number | null }> {
+  if (!categoryId) return { manual: false, minutes: null };
   const c = await db.ticketCategory.findUnique({
     where: { id: categoryId },
-    select: { slaHours: true, parent: { select: { slaHours: true } } },
+    select: { slaHours: true, slaMode: true, parent: { select: { slaHours: true, slaMode: true } } },
   });
   const hours = c?.slaHours ?? c?.parent?.slaHours ?? null;
-  return hours ? hours * 60 : null;
+  if ((c?.slaMode ?? c?.parent?.slaMode) === "MANUAL") return { manual: true, minutes: null };
+  return { manual: false, minutes: hours ? hours * 60 : null };
 }
 
 /**
  * Recalcula el ANS del ticket a partir de su historial de estados.
  * El reloj corre en "Abierto" y "En progreso", se pausa en "En espera del
  * usuario" o "En espera de repuesto" y se detiene al resolver o cerrar (y vuelve a correr si se reabre).
+ * En el ANS manual solo cuenta desde que TI definió el tiempo estimado (slaStartAt).
  */
 export async function recomputeTicketSla(ticketId: string, cfg?: BusinessHours) {
   const t = await db.ticket.findUnique({
@@ -53,21 +58,24 @@ export async function recomputeTicketSla(ticketId: string, cfg?: BusinessHours) 
       createdAt: true,
       status: true,
       slaMinutes: true,
+      slaStartAt: true,
       events: { where: { type: "ESTADO" }, orderBy: { createdAt: "asc" }, select: { toValue: true, createdAt: true } },
     },
   });
   if (!t) return;
   const hours = cfg ?? (await getBusinessHours());
 
+  const start = t.slaStartAt ?? t.createdAt;
+  const fromStart = (d: Date) => (d < start ? start : d);
   let elapsed = 0;
-  let runStart: Date | null = t.createdAt;
+  let runStart: Date | null = start;
   for (const e of t.events) {
     const running = RUNNING.includes(e.toValue as TicketStatus);
     if (runStart && !running) {
       elapsed += businessMinutesBetween(runStart, e.createdAt, hours);
       runStart = null;
     } else if (!runStart && running) {
-      runStart = e.createdAt;
+      runStart = fromStart(e.createdAt);
     }
   }
 
@@ -89,18 +97,20 @@ export async function recomputeTicketSla(ticketId: string, cfg?: BusinessHours) 
 
 export type SlaView =
   | { kind: "none" }
+  | { kind: "pending" } // ANS manual sin tiempo estimado todavía
   | { kind: "running"; remaining: number; overdue: boolean; dueAt: Date }
   | { kind: "paused"; elapsed: number; target: number }
   | { kind: "done"; met: boolean; elapsed: number; target: number };
 
 /** Estado del ANS para mostrar en pantalla, calculado al momento. */
 export function slaView(
-  t: { status: TicketStatus; slaMinutes: number | null; slaDueAt: Date | null; slaElapsedMinutes: number | null; slaMet: boolean | null },
+  t: { status: TicketStatus; slaManual: boolean; slaMinutes: number | null; slaDueAt: Date | null; slaElapsedMinutes: number | null; slaMet: boolean | null },
   cfg: BusinessHours,
   now = new Date(),
 ): SlaView {
-  if (!t.slaMinutes) return { kind: "none" };
-  if (t.status === "RESUELTO" || t.status === "CERRADO") {
+  const finished = t.status === "RESUELTO" || t.status === "CERRADO";
+  if (!t.slaMinutes) return { kind: t.slaManual && !finished ? "pending" : "none" };
+  if (finished) {
     return { kind: "done", met: t.slaMet ?? (t.slaElapsedMinutes ?? 0) <= t.slaMinutes, elapsed: t.slaElapsedMinutes ?? 0, target: t.slaMinutes };
   }
   if (t.status === "EN_ESPERA" || t.status === "EN_ESPERA_REPUESTO" || !t.slaDueAt) return { kind: "paused", elapsed: t.slaElapsedMinutes ?? 0, target: t.slaMinutes };

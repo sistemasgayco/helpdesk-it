@@ -33,7 +33,7 @@ export async function findVisibleTicket(user: Viewer, ticketId: string) {
     where: { id: ticketId, ...visibleTicketsWhere(user) },
     include: {
       company: { select: { id: true, name: true } },
-      category: { select: { id: true, name: true, parent: { select: { name: true } } } },
+      category: { select: { id: true, name: true, linkUrl: true, linkLabel: true, parent: { select: { name: true, linkUrl: true, linkLabel: true } } } },
       requester: { select: { id: true, name: true, documentNumber: true, email: true, deletedAt: true } },
       assignee: { select: { id: true, name: true } },
       group: { select: { id: true, name: true } },
@@ -81,7 +81,10 @@ export function listCategoryTree() {
       id: true,
       name: true,
       slaHours: true,
-      children: { where: { active: true }, orderBy: { name: "asc" }, select: { id: true, name: true, slaHours: true } },
+      slaMode: true,
+      linkUrl: true,
+      linkLabel: true,
+      children: { where: { active: true }, orderBy: { name: "asc" }, select: { id: true, name: true, slaHours: true, slaMode: true, linkUrl: true, linkLabel: true } },
     },
   });
 }

@@ -1,7 +1,7 @@
 import Link from "next/link";
 import { db } from "@/lib/db";
 import { requireTicketViewer, visibleTicketsWhere } from "@/lib/tickets/access";
-import { OPEN_STATUSES, PRIORITIES, PRIORITY_LABEL, STATUSES, STATUS_LABEL, parsePriority, parseStatus } from "@/lib/tickets/labels";
+import { OPEN_STATUSES, PRIORITIES, PRIORITY_LABEL, SLA_PENDING_WHERE, STATUSES, STATUS_LABEL, parsePriority, parseStatus } from "@/lib/tickets/labels";
 import { Button, Card, Field, Select } from "@/components/ui";
 import type { Prisma } from "@/generated/prisma/client";
 import { PriorityBadge, SlaBadge, StatusBadge } from "./badges";
@@ -43,6 +43,7 @@ export default async function TicketsPage(props: PageProps<"/tickets">) {
   if (asignacion === "observo") and.push({ watchers: { some: { userId: v.user.id } } });
   const ans = param(sp.ans);
   if (ans === "vencidos") and.push({ status: { in: ["ABIERTO", "EN_PROGRESO"] }, slaDueAt: { lt: new Date() } });
+  if (ans === "por-definir") and.push(SLA_PENDING_WHERE);
   if (ans === "incumplidos") and.push({ slaMet: false });
   if (q) {
     const n = Number(q.replace(/^#/, ""));
@@ -59,7 +60,7 @@ export default async function TicketsPage(props: PageProps<"/tickets">) {
       take: PAGE_SIZE,
       select: {
         id: true, number: true, title: true, status: true, priority: true, updatedAt: true, requesterId: true,
-        slaMinutes: true, slaDueAt: true, slaElapsedMinutes: true, slaMet: true,
+        slaManual: true, slaMinutes: true, slaDueAt: true, slaElapsedMinutes: true, slaMet: true,
         company: { select: { name: true } },
         requester: { select: { name: true } },
         assignee: { select: { name: true } },
@@ -124,6 +125,7 @@ export default async function TicketsPage(props: PageProps<"/tickets">) {
           <Select label="ANS" name="ans" defaultValue={ans}>
             <option value="">Todos</option>
             <option value="vencidos">Vencidos</option>
+            <option value="por-definir">Por definir</option>
             <option value="incumplidos">Incumplidos</option>
           </Select>
         </div>

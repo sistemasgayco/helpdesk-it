@@ -156,6 +156,9 @@ model TicketCategory {
   name          String
   parentId      String?
   slaHours      Int?
+  slaMode       SlaMode? // la subcategoría sin modo hereda; sin definir = AUTOMATICO
+  linkUrl       String? // enlace para los tickets (la subcategoría sin enlace hereda)
+  linkLabel     String?
   groupId       String? // grupo de técnicos que atiende (la subcategoría hereda)
   requiresAsset Boolean          @default(false) // pedir el elemento afectado al crear el ticket
   active        Boolean          @default(true)
@@ -194,7 +197,9 @@ model Ticket {
   closedAt    DateTime?
 
   // ANS (acuerdo de nivel de servicio), en minutos hábiles.
-  slaMinutes        Int? // meta de solución tomada de la categoría
+  slaMinutes        Int? // meta de solución: de la categoría o, si es manual, definida por TI
+  slaManual         Boolean   @default(false) // el tiempo estimado lo define TI en el ticket
+  slaStartAt        DateTime? // ANS manual: desde cuándo cuenta (cuando se definió por primera vez)
   slaElapsedMinutes Int? // minutos hábiles consumidos (sin contar "en espera del usuario")
   slaDueAt          DateTime? // vencimiento estimado mientras el reloj corre
   slaMet            Boolean? // al resolver: ¿se cumplió el ANS?
@@ -232,6 +237,12 @@ model TicketWatcher {
   @@index([userId])
 }
 
+/// Cómo se fija el ANS de los tickets de una categoría.
+enum SlaMode {
+  AUTOMATICO // horas fijas de la categoría
+  MANUAL // TI define el tiempo estimado en cada ticket
+}
+
 enum TicketEventType {
   CREADO
   ESTADO
@@ -242,6 +253,7 @@ enum TicketEventType {
   ELEMENTO
   GRUPO
   COMPRA
+  ANS
 }
 
 // Historial de cambios de un ticket (quién cambió qué y cuándo).

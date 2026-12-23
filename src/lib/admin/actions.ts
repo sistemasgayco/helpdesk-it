@@ -14,7 +14,8 @@ import { generateTempPassword, hashPassword, normalizeDocument } from "@/lib/aut
 import { clearFailedAttempts, getLockMinutes, LOCK_MINUTES, saveLockMinutes } from "@/lib/auth/rate-limit";
 import { revokeUserSessions } from "@/lib/auth/session";
 import type { FormState } from "@/lib/auth/actions";
-import type { Role } from "@/generated/prisma/client";
+import { parseLink } from "@/lib/tickets/category-link";
+import type { Role, SlaMode } from "@/generated/prisma/client";
 import { saveBusinessHours } from "@/lib/sla/sla";
 import { WEEKDAY_LABEL, type DaySchedule } from "@/lib/sla/calendar";
 
@@ -291,26 +292,39 @@ function parseHours(v: string): number | null | "invalid" {
   return Number.isInteger(n) && n > 0 && n <= 2000 ? n : "invalid";
 }
 
+function parseSlaMode(v: string): SlaMode | null {
+  return v === "MANUAL" || v === "AUTOMATICO" ? v : null;
+}
+
 export async function createCategoryAction(_prev: FormState, fd: FormData): Promise<FormState> {
   const admin = await requireAdmin();
   const name = str(fd, "name", 80);
   const parentId = str(fd, "parentId", 40) || null;
-  const slaHours = parseHours(str(fd, "slaHours", 6));
+  // La categoría principal siempre tiene modo; la subcategoría sin modo hereda.
+  const slaMode = parseSlaMode(str(fd, "slaMode", 20)) ?? (parentId ? null : "AUTOMATICO");
+  const slaHours = slaMode === "MANUAL" ? null : parseHours(str(fd, "slaHours", 6));
   const groupId = await parseGroup(str(fd, "groupId", 40));
   const requiresAsset = fd.get("requiresAsset") === "on";
   if (name.length < 2) return { error: "Escriba el nombre." };
   if (slaHours === "invalid") return { error: "El ANS debe ser un número entero de horas (1 a 2000)." };
   if (groupId === "invalid") return { error: "Grupo no válido." };
-  if (!parentId && !slaHours) return { error: "Indique el ANS en horas hábiles para la categoría." };
+  const linkUrl = parseLink(str(fd, "linkUrl", 1000));
+  if (linkUrl === "invalid") return { error: "El enlace debe ser una dirección web completa, por ejemplo https://…" };
+  const linkLabel = linkUrl ? str(fd, "linkLabel", 80) || null : null;
+  if (!parentId && slaMode !== "MANUAL" && !slaHours) return { error: "Indique el ANS en horas hábiles para la categoría." };
   if (parentId) {
-    const parent = await db.ticketCategory.findUnique({ where: { id: parentId }, select: { parentId: true } });
+    const parent = await db.ticketCategory.findUnique({ where: { id: parentId }, select: { parentId: true, slaMode: true } });
     if (!parent || parent.parentId) return { error: "Categoría principal no válida." };
+    if (parent.slaMode === "MANUAL") {
+      if (slaMode === "AUTOMATICO" && !slaHours) return { error: "La categoría es de ANS manual: indique las horas de esta subcategoría automática." };
+      if (!slaMode && slaHours) return { error: "La categoría es de ANS manual: para fijar horas elija «Automático»." };
+    }
   }
   if (await db.ticketCategory.findFirst({ where: { parentId, name: { equals: name, mode: "insensitive" } } })) {
     return { error: "Ya existe con ese nombre." };
   }
-  const c = await db.ticketCategory.create({ data: { name, parentId, slaHours, groupId, requiresAsset } });
-  await audit({ action: "category.created", actorId: admin.userId, targetId: c.id, detail: { name, parentId, slaHours, groupId, requiresAsset } });
+  const c = await db.ticketCategory.create({ data: { name, parentId, slaMode, slaHours, groupId, requiresAsset, linkUrl, linkLabel } });
+  await audit({ action: "category.created", actorId: admin.userId, targetId: c.id, detail: { name, parentId, slaMode, slaHours, groupId, requiresAsset, linkUrl, linkLabel } });
   revalidatePath("/admin/categorias");
   return { ok: `«${name}» creada.` };
 }
@@ -319,21 +333,31 @@ export async function updateCategoryAction(_prev: FormState, fd: FormData): Prom
   const admin = await requireAdmin();
   const id = str(fd, "categoryId", 40);
   const name = str(fd, "name", 80);
-  const slaHours = parseHours(str(fd, "slaHours", 6));
   const active = fd.get("active") === "on";
   const requiresAsset = fd.get("requiresAsset") === "on";
   const groupId = await parseGroup(str(fd, "groupId", 40));
   if (groupId === "invalid") return { error: "Grupo no válido." };
-  const c = await db.ticketCategory.findUnique({ where: { id } });
+  const linkUrl = parseLink(str(fd, "linkUrl", 1000));
+  if (linkUrl === "invalid") return { error: "El enlace debe ser una dirección web completa, por ejemplo https://…" };
+  const linkLabel = linkUrl ? str(fd, "linkLabel", 80) || null : null;
+  const c = await db.ticketCategory.findUnique({ where: { id }, include: { parent: { select: { slaMode: true } }, children: { select: { name: true, slaMode: true, slaHours: true } } } });
   if (!c) return { error: "No encontrada." };
+  const slaMode = parseSlaMode(str(fd, "slaMode", 20)) ?? (c.parentId ? null : "AUTOMATICO");
+  const slaHours = slaMode === "MANUAL" ? null : parseHours(str(fd, "slaHours", 6));
   if (name.length < 2) return { error: "Escriba el nombre." };
   if (slaHours === "invalid") return { error: "El ANS debe ser un número entero de horas (1 a 2000)." };
-  if (!c.parentId && !slaHours) return { error: "La categoría principal necesita un ANS." };
+  if (!c.parentId && slaMode !== "MANUAL" && !slaHours) return { error: "La categoría principal necesita las horas del ANS automático." };
+  if (c.parent?.slaMode === "MANUAL" && slaMode === "AUTOMATICO" && !slaHours) return { error: "La categoría es de ANS manual: indique las horas de esta subcategoría automática." };
+  if (!c.parentId && slaMode === "MANUAL") {
+    // Una subcategoría automática no puede quedarse sin horas que heredar.
+    const orphan = c.children.filter((s) => s.slaMode === "AUTOMATICO" && !s.slaHours).map((s) => `«${s.name}»`);
+    if (orphan.length) return { error: `Primero indique las horas de las subcategorías automáticas: ${orphan.join(", ")}.` };
+  }
   if (await db.ticketCategory.findFirst({ where: { parentId: c.parentId, id: { not: id }, name: { equals: name, mode: "insensitive" } } })) {
     return { error: "Ya existe otra con ese nombre." };
   }
-  await db.ticketCategory.update({ where: { id }, data: { name, slaHours, active, groupId, requiresAsset } });
-  await audit({ action: "category.updated", actorId: admin.userId, targetId: id, detail: { name, slaHours, active, groupId, requiresAsset } });
+  await db.ticketCategory.update({ where: { id }, data: { name, slaMode, slaHours, active, groupId, requiresAsset, linkUrl, linkLabel } });
+  await audit({ action: "category.updated", actorId: admin.userId, targetId: id, detail: { name, slaMode, slaHours, active, groupId, requiresAsset, linkUrl, linkLabel } });
   revalidatePath("/admin/categorias");
   return { ok: "Guardado. El nuevo ANS y el grupo aplican a los tickets que se creen o recategoricen desde ahora." };
 }

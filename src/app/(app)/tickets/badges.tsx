@@ -17,6 +17,8 @@ export function SlaBadge({ sla }: { sla: SlaView }) {
   switch (sla.kind) {
     case "none":
       return <span className="text-xs text-slate-400">Sin ANS</span>;
+    case "pending":
+      return <span className={`${base} bg-sky-100 text-sky-800`}>Por definir</span>;
     case "paused":
       return <span className={`${base} bg-purple-100 text-purple-800`}>En pausa</span>;
     case "done":

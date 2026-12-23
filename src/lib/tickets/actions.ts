@@ -8,7 +8,8 @@ import { isStaff, requireUser } from "@/lib/auth/dal";
 import type { FormState } from "@/lib/auth/actions";
 import type { TicketStatus } from "@/generated/prisma/client";
 import { findVisibleTicket, requireTicketViewer } from "./access";
-import { recomputeTicketSla, slaMinutesForCategory } from "@/lib/sla/sla";
+import { recomputeTicketSla, slaForCategory } from "@/lib/sla/sla";
+import { formatMinutes } from "@/lib/sla/calendar";
 import { autoRouteTicket } from "./assign";
 import { assetLabel } from "@/lib/inventory/labels";
 
@@ -92,7 +93,7 @@ export async function createTicketAction(_prev: FormState, fd: FormData): Promis
 
   if (!categoryId && (await db.ticketCategory.count({ where: { active: true } })) > 0) return { error: "Elija la categoría del ticket." };
   if (!(await validCategory(categoryId))) return { error: "Categoría no válida." };
-  const slaMinutes = await slaMinutesForCategory(categoryId);
+  const sla = await slaForCategory(categoryId);
 
   // El personal de TI puede registrar el ticket a nombre de otra persona.
   let requesterId = v.user.id;
@@ -124,7 +125,7 @@ export async function createTicketAction(_prev: FormState, fd: FormData): Promis
       select: { ticketSeq: true },
     });
     const t = await tx.ticket.create({
-      data: { number: ticketSeq, companyId, title, description, priority, categoryId, requesterId, slaMinutes, assetId },
+      data: { number: ticketSeq, companyId, title, description, priority, categoryId, requesterId, slaMinutes: sla.minutes, slaManual: sla.manual, assetId },
     });
     await tx.ticketEvent.create({ data: { ticketId: t.id, actorId: v.user.id, type: "CREADO", toValue: priority } });
     return t;
@@ -206,6 +207,11 @@ export async function updateTicketAction(_prev: FormState, fd: FormData): Promis
   if (assigneeId) names.set(assigneeId, (await db.user.findUnique({ where: { id: assigneeId }, select: { name: true } }))?.name ?? "");
   if (categoryId) names.set(categoryId, (await categoryLabel(categoryId)) ?? "");
 
+  // Al cambiar la categoría cambia la meta de ANS. Entre categorías de ANS
+  // manual se conserva el tiempo estimado que ya se definió para la solicitud.
+  const newSla = categoryId !== ticket.categoryId ? await slaForCategory(categoryId) : null;
+  const slaChange = newSla && !(newSla.manual && ticket.slaManual) ? { slaMinutes: newSla.minutes, slaManual: newSla.manual, slaStartAt: null } : {};
+
   await db.$transaction([
     db.ticket.update({
       where: { id: ticket.id },
@@ -215,8 +221,7 @@ export async function updateTicketAction(_prev: FormState, fd: FormData): Promis
         assigneeId,
         categoryId,
         assetId,
-        // Al cambiar la categoría cambia la meta de ANS.
-        ...(categoryId !== ticket.categoryId ? { slaMinutes: await slaMinutesForCategory(categoryId) } : {}),
+        ...slaChange,
         ...(status !== ticket.status ? statusDates(status) : {}),
         ...(status !== ticket.status && !ticket.firstResponseAt ? { firstResponseAt: new Date() } : {}),
       },
@@ -243,6 +248,36 @@ export async function updateTicketAction(_prev: FormState, fd: FormData): Promis
   }
   revalidatePath(`/tickets/${ticket.id}`);
   return { ok: "Ticket actualizado." };
+}
+
+/** ANS manual: TI define o ajusta el tiempo estimado según la solicitud. */
+export async function setTicketSlaAction(_prev: FormState, fd: FormData): Promise<FormState> {
+  const s = await requireUser();
+  if (!isStaff(s.user.role)) return { error: "No tiene permiso para definir el ANS." };
+  const ticket = await findVisibleTicket(s.user, str(fd, "ticketId", 40));
+  if (!ticket) return { error: "Ticket no encontrado." };
+  if (!ticket.slaManual) return { error: "El ANS de este ticket es automático: lo define su categoría." };
+  if (ticket.status === "RESUELTO" || ticket.status === "CERRADO") return { error: "El ticket ya está resuelto: no se puede cambiar el tiempo estimado." };
+  const hours = Number(str(fd, "hours", 6));
+  if (!Number.isInteger(hours) || hours < 1 || hours > 2000) return { error: "Escriba el tiempo estimado en horas hábiles enteras (1 a 2000)." };
+  const slaMinutes = hours * 60;
+  if (slaMinutes === ticket.slaMinutes) return { ok: "No hubo cambios." };
+
+  const now = new Date();
+  await db.$transaction([
+    db.ticket.update({
+      where: { id: ticket.id },
+      // Al ajustarlo se conserva el inicio: el tiempo ya consumido sigue contando.
+      data: { slaMinutes, slaStartAt: ticket.slaStartAt ?? now, firstResponseAt: ticket.firstResponseAt ?? now },
+    }),
+    db.ticketEvent.create({
+      data: { ticketId: ticket.id, actorId: s.user.id, type: "ANS", fromValue: ticket.slaMinutes ? formatMinutes(ticket.slaMinutes) : null, toValue: formatMinutes(slaMinutes) },
+    }),
+  ]);
+  await recomputeTicketSla(ticket.id);
+  await tellTicket(ticket.id, s.user.id, (t) => `Ticket #${t.number}: tiempo estimado de ${hours} h hábiles`, `${ticket.slaMinutes ? "Tiempo ajustado" : "Definido"} por ${s.user.name}.`);
+  revalidatePath(`/tickets/${ticket.id}`);
+  return { ok: "Tiempo estimado guardado." };
 }
 
 export async function takeTicketAction(fd: FormData) {

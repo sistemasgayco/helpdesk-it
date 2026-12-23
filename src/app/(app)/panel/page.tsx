@@ -3,7 +3,7 @@ import { db } from "@/lib/db";
 import { isStaff, requireCompany, requireUser, ROLE_LABEL } from "@/lib/auth/dal";
 import { visibleTicketsWhere } from "@/lib/tickets/access";
 import { toDecideWhere } from "@/lib/purchases/access";
-import { OPEN_STATUSES } from "@/lib/tickets/labels";
+import { OPEN_STATUSES, SLA_PENDING_WHERE } from "@/lib/tickets/labels";
 import { Alert, Card } from "@/components/ui";
 import { parseFilters, ticketReport } from "@/lib/reports/data";
 import { STATUS_LABEL } from "@/lib/tickets/labels";
@@ -41,10 +41,11 @@ export default async function PanelPage(props: PageProps<"/panel">) {
       ];
 
   // Gerencia: compras que esperan su decisión. TI: compras aprobadas por gestionar.
-  const [toApprove, toBuy, myAssets] = await Promise.all([
+  const [toApprove, toBuy, myAssets, toEstimate] = await Promise.all([
     db.purchaseRequest.count({ where: toDecideWhere(user) }),
     staff ? db.purchaseRequest.count({ where: { status: { in: ["APROBADA", "COMPRADA"] }, company: { active: true } } }) : 0,
     staff ? 0 : db.asset.count({ where: { assignedToId: user.id, company: { active: true } } }),
+    staff ? count({ AND: [base, SLA_PENDING_WHERE] }) : 0,
   ]);
 
   // TI: indicadores de los últimos 30 días con gráficas.
@@ -82,6 +83,9 @@ export default async function PanelPage(props: PageProps<"/panel">) {
         )}
         {toBuy > 0 && (
           <Link href="/compras"><Alert kind="info"><strong>{toBuy}</strong> compra(s) aprobadas por comprar o recibir.</Alert></Link>
+        )}
+        {toEstimate > 0 && (
+          <Link href="/tickets?ans=por-definir"><Alert kind="info"><strong>{toEstimate}</strong> ticket(s) esperan que TI defina su tiempo estimado (ANS manual).</Alert></Link>
         )}
         {!staff && (
           <Link href="/mis-elementos" className="text-sm text-blue-700 hover:underline">Ver mis elementos tecnológicos ({myAssets})</Link>

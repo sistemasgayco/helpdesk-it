@@ -14,7 +14,7 @@ Plataforma de mesa de ayuda IT multiempresa: gestión de tickets, inventario tec
 | --- | --- |
 | Inicio de sesión con MFA, empresas y permisos por rol | Listo |
 | Administración de empresas, usuarios y auditoría | Listo |
-| Tickets: estados, prioridades, categorías con ANS en horas hábiles, observadores, historial | Listo |
+| Tickets: estados, prioridades, categorías con ANS automático o manual en horas hábiles, observadores, historial | Listo |
 | Grupos de técnicos con asignación automática por menor carga | Listo |
 | Inventario tecnológico y elementos de cada usuario | Listo |
 | Compras y repuestos: director de área (si aplica) → Gerencia → compra → recepción | Listo |

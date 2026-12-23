@@ -7,11 +7,12 @@ import { PurchaseStatusBadge } from "../../compras/badges";
 import { money } from "@/lib/purchases/labels";
 import { getBusinessHours, slaView } from "@/lib/sla/sla";
 import { formatMinutes } from "@/lib/sla/calendar";
+import { categoryLink } from "@/lib/tickets/category-link";
 import { CategorySelect } from "../category-select";
-import { addCommentAction, addWatcherAction, removeWatcherAction, requesterDecisionAction, takeTicketAction, updateTicketAction } from "@/lib/tickets/actions";
+import { addCommentAction, addWatcherAction, removeWatcherAction, requesterDecisionAction, setTicketSlaAction, takeTicketAction, updateTicketAction } from "@/lib/tickets/actions";
 import { PRIORITIES, PRIORITY_LABEL, STATUSES, STATUS_LABEL, parsePriority, parseStatus } from "@/lib/tickets/labels";
 import { ActionForm, SubmitButton } from "@/components/action-form";
-import { Button, Card, Select } from "@/components/ui";
+import { Button, Card, Field, Select } from "@/components/ui";
 import { PriorityBadge, SlaBadge, StatusBadge } from "../badges";
 
 export const metadata = { title: "Ticket · Helpdesk IT" };
@@ -31,6 +32,7 @@ function eventText(type: string, from: string | null, to: string | null): string
     case "ELEMENTO": return to ? `cambió el elemento a «${to}»` : "quitó el elemento";
     case "COMPRA": return to ?? "actualizó una compra";
     case "CATEGORIA": return to ? `cambió la categoría a «${to}»` : "quitó la categoría";
+    case "ANS": return from ? `ajustó el tiempo estimado de ${from} a ${to} hábiles` : `definió un tiempo estimado de ${to} hábiles`;
     case "OBSERVADOR": return to ? `agregó a ${to} como observador` : `quitó a ${from} de los observadores`;
     default: return type;
   }
@@ -80,6 +82,8 @@ export default async function TicketPage(props: PageProps<"/tickets/[id]">) {
     : [];
   const categoryName = ticket.category ? (ticket.category.parent ? `${ticket.category.parent.name} › ${ticket.category.name}` : ticket.category.name) : null;
 
+  const link = categoryLink(ticket.category, ticket.category?.parent);
+
   const timeline = [
     ...comments.map((c) => ({ kind: "comment" as const, at: c.createdAt, c })),
     ...events.map((e) => ({ kind: "event" as const, at: e.createdAt, e })),
@@ -87,6 +91,7 @@ export default async function TicketPage(props: PageProps<"/tickets/[id]">) {
 
   const isRequester = ticket.requesterId === v.user.id;
   const closed = ticket.status === "CERRADO";
+  const canSetSla = v.staff && ticket.slaManual && !closed && ticket.status !== "RESUELTO";
 
   return (
     <div className="grid gap-6 lg:grid-cols-3 [&>*]:min-w-0">
@@ -175,7 +180,8 @@ export default async function TicketPage(props: PageProps<"/tickets/[id]">) {
             <div><dt className="text-xs uppercase text-slate-500">Solicitante</dt><dd>{ticket.requester.name}</dd>
               {v.staff && <dd className="text-xs text-slate-500">Doc. {ticket.requester.documentNumber} · {ticket.requester.deletedAt ? "usuario eliminado" : ticket.requester.email}</dd>}</div>
             <div><dt className="text-xs uppercase text-slate-500">Asignado a</dt><dd>{ticket.assignee?.name ?? "Sin asignar"}</dd></div>
-            <div><dt className="text-xs uppercase text-slate-500">Categoría</dt><dd>{categoryName ?? "Sin categoría"}</dd></div>
+            <div><dt className="text-xs uppercase text-slate-500">Categoría</dt><dd>{categoryName ?? "Sin categoría"}</dd>
+              {link && <dd className="mt-1 break-words"><a href={link.url} target="_blank" rel="noopener noreferrer" className="text-blue-700 hover:underline">{link.label} ↗</a></dd>}</div>
             {ticket.group && <div><dt className="text-xs uppercase text-slate-500">Grupo</dt><dd>{ticket.group.name}</dd></div>}
             <div>
               <dt className="text-xs uppercase text-slate-500">Elemento</dt>
@@ -193,8 +199,13 @@ export default async function TicketPage(props: PageProps<"/tickets/[id]">) {
 
         <Card>
           <h2 className="font-semibold">Tiempo de solución (ANS)</h2>
-          {sla.kind === "none" ? (
-            <p className="mt-2 text-sm text-slate-600">Este ticket no tiene ANS: asígnele una categoría con tiempo definido.</p>
+          {sla.kind === "pending" ? (
+            <div className="mt-3 space-y-2 text-sm">
+              <SlaBadge sla={sla} />
+              <p className="text-slate-600">{v.staff ? "El tiempo de esta categoría depende de la solicitud. Revísela y defina el estimado." : "El tiempo depende de su solicitud. TI la revisará y le avisará el estimado."}</p>
+            </div>
+          ) : sla.kind === "none" ? (
+            <p className="mt-2 text-sm text-slate-600">{ticket.slaManual ? "Se resolvió sin definir un tiempo estimado." : "Este ticket no tiene ANS: asígnele una categoría con tiempo definido."}</p>
           ) : (
             <dl className="mt-3 space-y-2 text-sm">
               <div className="flex items-center justify-between gap-2"><dt className="text-slate-500">Estado</dt><dd><SlaBadge sla={sla} /></dd></div>
@@ -204,7 +215,14 @@ export default async function TicketPage(props: PageProps<"/tickets/[id]">) {
               {ticket.firstResponseAt && <div className="flex justify-between gap-2"><dt className="text-slate-500">Primera respuesta</dt><dd>{fmt.format(ticket.firstResponseAt)}</dd></div>}
             </dl>
           )}
-          <p className="mt-3 text-xs text-slate-500">Se cuenta en horario hábil y se pausa mientras el ticket espera respuesta del usuario o un repuesto.</p>
+          {canSetSla && (
+            <ActionForm action={setTicketSlaAction} className="mt-4 space-y-3 border-t border-slate-200 pt-4">
+              <input type="hidden" name="ticketId" value={ticket.id} />
+              <Field label="Tiempo estimado (horas hábiles)" name="hours" type="number" min={1} max={2000} step={1} required defaultValue={ticket.slaMinutes ? ticket.slaMinutes / 60 : ""} />
+              <SubmitButton className="w-full" variant={ticket.slaMinutes ? "secondary" : "primary"}>{ticket.slaMinutes ? "Ajustar tiempo" : "Definir tiempo"}</SubmitButton>
+            </ActionForm>
+          )}
+          <p className="mt-3 text-xs text-slate-500">{ticket.slaManual && "Cuenta desde que TI define el tiempo estimado. "}Se cuenta en horario hábil y se pausa mientras el ticket espera respuesta del usuario o un repuesto.</p>
         </Card>
 
         <Card>

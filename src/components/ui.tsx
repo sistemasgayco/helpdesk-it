@@ -35,6 +35,9 @@ export function Field({ label, hint, ...props }: ComponentProps<"input"> & { lab
 export function Select({ label, children, ...props }: ComponentProps<"select"> & { label?: string }) {
   const select = (
     <select
+      // React no actualiza un <select> ya montado cuando cambia defaultValue: sin esta key,
+      // al guardar un formulario volvía a mostrar el valor anterior.
+      key={String(props.defaultValue ?? "")}
       {...props}
       className="mt-1 block w-full rounded-lg border border-slate-300 bg-white px-3 py-2.5 text-base shadow-sm focus:border-blue-600 focus:outline-none sm:py-2 sm:text-sm"
     >

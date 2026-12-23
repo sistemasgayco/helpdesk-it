@@ -36,6 +36,9 @@ export const PRIORITY_STYLE: Record<TicketPriority, string> = {
   CRITICA: "bg-red-600 text-white",
 };
 
+/** Tickets de ANS manual a los que TI todavía no les define el tiempo estimado. */
+export const SLA_PENDING_WHERE = { slaManual: true, slaMinutes: null, status: { in: OPEN_STATUSES } };
+
 export function parseStatus(v: string): TicketStatus | null {
   return (STATUSES as string[]).includes(v) ? (v as TicketStatus) : null;
 }
